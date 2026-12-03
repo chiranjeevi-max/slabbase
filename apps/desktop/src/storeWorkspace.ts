@@ -54,6 +54,7 @@ export function workspaceActions({
         bundleTable: null,
         selectedId: null,
         loadingRows: false,
+        pageError: null,
       });
       try {
         const info = await api.workspaceInfo();
@@ -73,6 +74,8 @@ export function workspaceActions({
           activeLayoutId: layoutFor(schema, activeTable)?.id ?? null,
           filterColumn: firstEditableColumn(schema, activeTable),
           rows: [],
+          totalRows: null,
+          pageError: null,
           selectedId: null,
           bundle: null,
           bundleTable: null,
@@ -140,6 +143,8 @@ export function workspaceActions({
           info: null,
           schema: null,
           rows: [],
+          totalRows: null,
+          pageError: null,
           bundle: null,
           bundleTable: null,
           selectedId: null,

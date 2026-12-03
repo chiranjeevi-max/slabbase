@@ -67,8 +67,11 @@ export function AuditDrawer() {
           {audit.map((entry) => (
             <div className="audit-entry" key={entry.id}>
               <div className="audit-top">
-                <span className={`badge ${entry.schema_change ? "info" : "neutral"}`}>
-                  {entry.operation}
+                <span
+                  className={`badge ${entry.schema_change ? "info" : "neutral"}`}
+                  title={entry.operation}
+                >
+                  {operationLabel(entry.operation)}
                 </span>
                 <span className="audit-time">{formatTimestamp(entry.timestamp_ms)}</span>
               </div>
@@ -82,9 +85,28 @@ export function AuditDrawer() {
           ))}
         </div>
         <footer className="drawer-footer">
-          <span>Append-only deltas committed with each write.</span>
+          <span>Every change is recorded and can be undone.</span>
         </footer>
       </aside>
     </div>
   );
+}
+
+function operationLabel(operation: string): string {
+  const labels: Record<string, string> = {
+    create_table: "Created table",
+    rename_table: "Renamed table",
+    drop_table: "Deleted table",
+    add_column: "Added column",
+    rename_column: "Renamed column",
+    drop_column: "Deleted column",
+    create_relation: "Created relation",
+    drop_relation: "Deleted relation",
+    insert_row: "Added record",
+    update_row: "Updated record",
+    delete_row: "Deleted record",
+    restore: "Restored revision",
+    import: "Imported records",
+  };
+  return labels[operation] ?? operation.replaceAll("_", " ");
 }

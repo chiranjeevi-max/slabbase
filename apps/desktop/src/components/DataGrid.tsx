@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { Column, Table } from "../bindings";
 import { api } from "../api";
@@ -24,6 +32,8 @@ export function DataGrid() {
   const columns = table?.columns ?? [];
 
   const [exportOpen, setExportOpen] = useState(false);
+  const pageError = useStore((state) => state.pageError);
+  const rowCount = useStore((state) => state.rows.length);
   const viewport = useGridViewport(rowHeight);
   const { filterDraft, setFilterDraft, contextMenu, setContextMenu } = viewport;
 
@@ -76,6 +86,19 @@ export function DataGrid() {
         exportTable={exportTable}
       />
 
+      {pageError && rowCount > 0 && (
+        <div className="grid-error-bar" role="alert">
+          <span>Couldn&apos;t refresh records. {pageError}</span>
+          <button
+            type="button"
+            className="button compact"
+            onClick={() => void useStore.getState().loadFirstPage()}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <GridViewport table={table} columns={columns} rowHeight={rowHeight} viewport={viewport} />
 
       {contextMenu && (
@@ -95,18 +118,29 @@ function useGridViewport(rowHeight: number) {
   const filterText = useStore((state) => state.filterText);
   const rows = useStore((state) => state.rows);
   const selectRow = useStore((state) => state.selectRow);
+  const inspectorOpen = useStore((state) => state.inspectorOpen);
   const scrollRef = useRef<HTMLDivElement>(null);
   const selectTimer = useRef<number | null>(null);
+  const wasInspectorOpen = useRef(inspectorOpen);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(600);
   const [editing, setEditing] = useState<{ id: number; column: string } | null>(null);
   const [active, setActive] = useState<{ row: number; column: number } | null>(null);
   const [filterDraft, setFilterDraft] = useState(filterText);
+  const [overflowRight, setOverflowRight] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     id: number;
   } | null>(null);
+
+  const refreshOverflow = useCallback(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    setOverflowRight(
+      element.scrollLeft + element.clientWidth < element.scrollWidth - 1,
+    );
+  }, []);
 
   useEffect(() => {
     // A delayed inspector select carries a row id from the previous table or
@@ -121,6 +155,17 @@ function useGridViewport(rowHeight: number) {
     setFilterDraft(filterText);
     scrollRef.current?.scrollTo({ top: 0 });
   }, [activeTable, filterText]);
+
+  useEffect(() => {
+    // Focus can open the inspector immediately while the single-click timer is
+    // still pending. If the user closes the inspector, that timer must not
+    // reopen it half a beat later.
+    if (wasInspectorOpen.current && !inspectorOpen && selectTimer.current !== null) {
+      window.clearTimeout(selectTimer.current);
+      selectTimer.current = null;
+    }
+    wasInspectorOpen.current = inspectorOpen;
+  }, [inspectorOpen]);
 
   useEffect(
     () => () => {
@@ -146,10 +191,16 @@ function useGridViewport(rowHeight: number) {
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) setViewport(entry.contentRect.height);
+      refreshOverflow();
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [refreshOverflow]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(refreshOverflow);
+    return () => window.cancelAnimationFrame(frame);
+  }, [rows.length, activeTable, filterText, refreshOverflow]);
 
   const bodyScroll = Math.max(0, scrollTop - HEADER_HEIGHT);
   const start = Math.max(0, Math.floor(bodyScroll / rowHeight) - 6);
@@ -161,6 +212,8 @@ function useGridViewport(rowHeight: number) {
     scrollRef,
     selectTimer,
     setScrollTop,
+    refreshOverflow,
+    overflowRight,
     editing,
     setEditing,
     active,
@@ -193,7 +246,9 @@ function GridViewport({
   const loadMore = useStore((state) => state.loadMore);
   const selectRow = useStore((state) => state.selectRow);
   const loadingRows = useStore((state) => state.loadingRows);
+  const pageError = useStore((state) => state.pageError);
   const selectedId = useStore((state) => state.selectedId);
+  const totalRows = useStore((state) => state.totalRows);
   const updateCell = useStore((state) => state.updateCell);
   const gridTemplate = useMemo(
     () =>
@@ -205,6 +260,8 @@ function GridViewport({
     scrollRef,
     selectTimer,
     setScrollTop,
+    refreshOverflow,
+    overflowRight,
     editing,
     setEditing,
     active,
@@ -250,11 +307,30 @@ function GridViewport({
     }
   };
 
+  const activeRecord = active ? rows[active.row] : undefined;
+  const activeColumn = active ? columns[active.column] : undefined;
+  const activeVisible =
+    active !== null &&
+    activeRecord !== undefined &&
+    visibleRows.some((row) => row.id === activeRecord.id);
+  const activeCellId =
+    activeVisible && activeRecord && activeColumn
+      ? `grid-cell-${activeRecord.id}-${active!.column}`
+      : undefined;
+
   return (
-    <div
+    <div className="grid-frame">
+      <div
       ref={scrollRef}
       className="grid-viewport"
       data-testid="grid-scroll"
+      role={rows.length > 0 ? "grid" : "region"}
+      aria-label={`${table.name} records`}
+      aria-rowcount={rows.length > 0 ? (totalRows ?? rows.length) + 1 : undefined}
+      aria-colcount={rows.length > 0 ? columns.length + 1 : undefined}
+      aria-multiselectable={rows.length > 0 ? false : undefined}
+      aria-activedescendant={activeCellId}
+      aria-busy={loadingRows}
       tabIndex={0}
       onFocus={() => {
         if (!active && rows.length > 0 && !useStore.getState().creating) {
@@ -266,6 +342,7 @@ function GridViewport({
       onScroll={(event) => {
         const element = event.currentTarget;
         setScrollTop(element.scrollTop);
+        refreshOverflow();
         if (
           hasMore &&
           !loadingRows &&
@@ -275,36 +352,54 @@ function GridViewport({
         }
       }}
     >
-      <div className="grid-inner">
+      <div className="grid-inner" role="presentation">
         <GridHeader
           columns={columns}
           scrollTop={scrollTop}
           gridTemplate={gridTemplate}
+          semantic={rows.length > 0}
         />
 
-        <div className="grid-body" style={{ height: rows.length * rowHeight }}>
+        <div
+          className="grid-body"
+          role={rows.length > 0 ? "rowgroup" : undefined}
+          style={{ height: rows.length * rowHeight }}
+        >
           {visibleRows.map((record, offset) => {
             const index = start + offset;
             return (
               <div
                 className={`grid-row ${selectedId === record.id ? "selected" : ""}`}
                 key={record.id}
+                role="row"
+                aria-rowindex={index + 2}
+                aria-selected={selectedId === record.id}
                 data-testid="grid-row"
                 data-record-id={record.id}
                 style={{
                   gridTemplateColumns: gridTemplate,
                   transform: `translateY(${index * rowHeight}px)`,
                 }}
-                onMouseDown={() =>
-                  setActive({ row: index, column: active?.column ?? 0 })
-                }
+                onMouseDown={() => {
+                  setActive({ row: index, column: active?.column ?? 0 });
+                  // Highlight immediately. The inspector still opens after the
+                  // double-click window so a double-click can start a cell edit.
+                  if (!useStore.getState().creating) {
+                    useStore.setState({ selectedId: record.id });
+                  }
+                }}
                 onClick={() => selectSoon(record.id)}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   setContextMenu({ x: event.clientX, y: event.clientY, id: record.id });
                 }}
               >
-                <div className="grid-cell id-cell" data-column="id">
+                <div
+                  className="grid-cell id-cell"
+                  role="gridcell"
+                  aria-colindex={1}
+                  data-column="id"
+                >
                   <span className="cell-text">{record.id}</span>
                 </div>
                 {columns.map((column, columnIndex) => {
@@ -321,6 +416,9 @@ function GridViewport({
                           ? "focused"
                           : ""
                       }`}
+                      id={`grid-cell-${record.id}-${columnIndex}`}
+                      role="gridcell"
+                      aria-colindex={columnIndex + 2}
                       data-column={column.name}
                       data-numeric={isNumericColumn(column) ? "true" : "false"}
                       onDoubleClick={() => {
@@ -382,18 +480,67 @@ function GridViewport({
           })}
         </div>
       </div>
-      <GridStatus empty={rows.length === 0} tableName={table.name} />
+      <GridStatus
+        empty={rows.length === 0}
+        tableName={table.name}
+        loading={loadingRows}
+        error={pageError}
+      />
+      </div>
+      {overflowRight && <div className="grid-fade" aria-hidden="true" />}
     </div>
   );
 }
 
-function GridStatus({ empty, tableName }: { empty: boolean; tableName: string }) {
-  const loadingRows = useStore((state) => state.loadingRows);
+function GridStatus({
+  empty,
+  tableName,
+  loading,
+  error,
+}: {
+  empty: boolean;
+  tableName: string;
+  loading: boolean;
+  error: string | null;
+}) {
   const beginCreate = useStore((state) => state.beginCreate);
+  const filterText = useStore((state) => state.filterText);
+  const clearFilter = useStore((state) => state.clearFilter);
+  const loadFirstPage = useStore((state) => state.loadFirstPage);
+  const rowCount = useStore((state) => state.rows.length);
 
   return (
     <>
-      {empty && !loadingRows && (
+      {empty && loading && !error && (
+        <div className="grid-empty-state" role="status" aria-live="polite">
+          <span className="loader" />
+          <p>Loading records in {tableName}…</p>
+        </div>
+      )}
+      {empty && !loading && error && (
+        <div className="grid-empty-state grid-error-state" role="alert">
+          <Icon name="alert" size={22} strokeWidth={1.4} />
+          <p>Couldn&apos;t load records</p>
+          <span className="grid-error-detail">{error}</span>
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => void loadFirstPage()}
+          >
+            Try Again
+          </button>
+        </div>
+      )}
+      {empty && !loading && !error && filterText && (
+        <div className="grid-empty-state">
+          <Icon name="search" size={22} strokeWidth={1.3} />
+          <p>No records match “{filterText}”</p>
+          <button type="button" className="button" onClick={() => void clearFilter()}>
+            Clear Filter
+          </button>
+        </div>
+      )}
+      {empty && !loading && !error && !filterText && (
         <div className="grid-empty-state">
           <Icon name="table" size={22} strokeWidth={1.3} />
           <p>No records in {tableName}</p>
@@ -402,8 +549,8 @@ function GridStatus({ empty, tableName }: { empty: boolean; tableName: string })
           </button>
         </div>
       )}
-      {loadingRows && (
-        <div className="grid-loading">
+      {loading && rowCount > 0 && (
+        <div className="grid-loading" role="presentation">
           <span className="loader" /> Loading rows
         </div>
       )}
@@ -415,10 +562,12 @@ function GridHeader({
   columns,
   scrollTop,
   gridTemplate,
+  semantic,
 }: {
   columns: Column[];
   scrollTop: number;
   gridTemplate: string;
+  semantic: boolean;
 }) {
   const sortSpec = useStore((state) => state.sort[0]);
   const setSort = useStore((state) => state.setSort);
@@ -426,14 +575,23 @@ function GridHeader({
   return (
     <div
       className={`grid-header ${scrollTop > 0 ? "scrolled" : ""}`}
+      role={semantic ? "row" : undefined}
+      aria-rowindex={semantic ? 1 : undefined}
       style={{ gridTemplateColumns: gridTemplate }}
       data-testid="grid-header"
     >
-      <div className="grid-head-cell id-header" data-column="id">
-        <span className="type-glyph">#</span>
+      <div
+        className="grid-head-cell id-header"
+        role={semantic ? "columnheader" : undefined}
+        aria-colindex={semantic ? 1 : undefined}
+        data-column="id"
+      >
+        <span className="type-glyph" aria-hidden="true">
+          #
+        </span>
         <span>ID</span>
       </div>
-      {columns.map((column) => {
+      {columns.map((column, columnIndex) => {
         const sorted = sortSpec?.column === column.name;
         const numeric = isNumericColumn(column);
         return (
@@ -443,20 +601,38 @@ function GridHeader({
               sorted ? "sorted" : ""
             }`}
             key={column.name}
+            role={semantic ? "columnheader" : undefined}
+            aria-colindex={semantic ? columnIndex + 2 : undefined}
+            aria-sort={
+              semantic
+                ? sorted
+                  ? sortSpec.direction === "asc"
+                    ? "ascending"
+                    : "descending"
+                  : "none"
+                : undefined
+            }
             data-column={column.name}
             data-numeric={numeric ? "true" : "false"}
+            data-type={column.ty.kind}
             onClick={() => void setSort(column.name)}
-            title={`${column.name} · ${kindLabel(column)}`}
+            title={`Sort by ${column.name} · ${kindLabel(column)}`}
           >
-            <span className="type-glyph">{columnTypeGlyph(column.ty)}</span>
+            <span className="type-glyph" aria-hidden="true">
+              {columnTypeGlyph(column.ty)}
+            </span>
             <span className="column-name">{column.name}</span>
-            {sorted && (
-              <Icon
-                name={sortSpec.direction === "asc" ? "arrowUp" : "arrowDown"}
-                size={10}
-                className="sort-chevron"
-              />
-            )}
+            <Icon
+              name={
+                sorted
+                  ? sortSpec.direction === "asc"
+                    ? "arrowUp"
+                    : "arrowDown"
+                  : "arrowUp"
+              }
+              size={10}
+              className={`sort-chevron ${sorted ? "" : "sort-hint"}`}
+            />
           </button>
         );
       })}
@@ -486,16 +662,69 @@ function GridToolbar({
   const clearFilter = useStore((state) => state.clearFilter);
   const openSchema = useStore((state) => state.openSchema);
   const beginCreate = useStore((state) => state.beginCreate);
+  const [compactMenuOpen, setCompactMenuOpen] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const compactAnchorRef = useRef<HTMLDivElement>(null);
+  const exportAnchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!compactMenuOpen && !exportOpen) return;
+    const closeMenus = () => {
+      setCompactMenuOpen(false);
+      setExportOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      closeMenus();
+      moreButtonRef.current?.focus();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        compactAnchorRef.current?.contains(target) ||
+        exportAnchorRef.current?.contains(target)
+      ) {
+        return;
+      }
+      closeMenus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [compactMenuOpen, exportOpen]);
+
+  // Apply as the user types. Enter still commits immediately; the 240 ms
+  // window keeps a fast typist from issuing one query per keystroke.
+  useEffect(() => {
+    if (composing || filterDraft.trim() === filterText.trim()) return;
+    const timer = window.setTimeout(() => {
+      void applyFilter(filterDraft);
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [filterDraft, filterText, applyFilter, composing]);
+
   return (
     <div className="table-toolbar" data-testid="sub-toolbar">
       <div className="table-filter">
         <Icon name="search" size={13} strokeWidth={1.5} />
         <input
           value={filterDraft}
-          placeholder={`Filter ${filterColumn}`}
+          placeholder={`Search ${filterColumn}…`}
           aria-label={`Filter by ${filterColumn}`}
+          autoComplete="off"
+          spellCheck={false}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={(event) => {
+            setComposing(false);
+            setFilterDraft(event.currentTarget.value);
+          }}
           onChange={(event) => setFilterDraft(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter") void applyFilter(filterDraft);
             if (event.key === "Escape") {
               setFilterDraft("");
@@ -518,11 +747,17 @@ function GridToolbar({
           </button>
         )}
       </div>
+      <span className="filter-in" aria-hidden="true">
+        in
+      </span>
       <select
         className="select toolbar-select"
         value={filterColumn}
         aria-label="Filter column"
-        onChange={(event) => setFilterColumn(event.target.value)}
+        onChange={(event) => {
+          setFilterColumn(event.target.value);
+          if (filterDraft.trim()) void applyFilter(filterDraft);
+        }}
       >
         {columns
           .filter((column) => !isComputedColumn(column))
@@ -532,31 +767,20 @@ function GridToolbar({
             </option>
           ))}
       </select>
-      {filterText && (
-        <span className="filter-chip">
-          contains “{filterText}”
-          <button
-            type="button"
-            className="chip-x"
-            aria-label="Clear filter"
-            onClick={() => void clearFilter()}
-          >
-            <Icon name="x" size={9} />
-          </button>
-        </span>
-      )}
       <span className="toolbar-spacer" />
       <button
         type="button"
-        className="button compact"
+        className="button compact desktop-only"
         onClick={() => openSchema("column")}
       >
         + Column
       </button>
-      <div className="menu-anchor">
+      <div className="menu-anchor desktop-only" ref={exportAnchorRef}>
         <button
           type="button"
           className="button compact"
+          aria-haspopup="menu"
+          aria-expanded={exportOpen}
           onClick={() => setExportOpen((open) => !open)}
         >
           Export
@@ -572,6 +796,69 @@ function GridToolbar({
             </button>
             <button type="button" onClick={() => void exportTable("sql")}>
               SQL Script
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="menu-anchor compact-only" ref={compactAnchorRef}>
+        <button
+          type="button"
+          ref={moreButtonRef}
+          className="icon-control"
+          aria-label="More table actions"
+          title="More table actions"
+          aria-haspopup="menu"
+          aria-expanded={compactMenuOpen}
+          onClick={() => setCompactMenuOpen((open) => !open)}
+        >
+          <Icon name="more" size={15} />
+        </button>
+        {compactMenuOpen && (
+          <div
+            className="menu"
+            role="menu"
+            onMouseLeave={() => setCompactMenuOpen(false)}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCompactMenuOpen(false);
+                openSchema("column");
+              }}
+            >
+              Add column…
+            </button>
+            <div className="menu-separator" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCompactMenuOpen(false);
+                void exportTable("csv");
+              }}
+            >
+              Export CSV…
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCompactMenuOpen(false);
+                void exportTable("json");
+              }}
+            >
+              Export JSON…
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCompactMenuOpen(false);
+                void exportTable("sql");
+              }}
+            >
+              Export SQL…
             </button>
           </div>
         )}

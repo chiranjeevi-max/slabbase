@@ -35,10 +35,13 @@ Toolbar geometry:
 - No chrome container may produce an unintended horizontal scrollbar. This covers the toolbar, sidebar, table sub-toolbar, inspector, status bar, command palette, context menu, and appearance popover.
 - Data grids may scroll inside their own viewport when columns exceed the pane. Portal grids may scroll inside their own bordered viewport when columns exceed the inspector. The surrounding chrome must not scroll or clip content outside its bounds.
 - Below 1080px viewport width the sidebar becomes a fixed overlay drawer with a scrim, outside-click dismissal, Escape dismissal, and focus return. The main pane keeps its full width.
-- Below 1200px viewport width the record inspector becomes a fixed elevated sheet above the grid. The docked inspector appears at 1200px and wider. The grid pane keeps at least 480px of width in both modes.
-- The containment, overflow, alignment, and virtualization laws are verified at `820x840`, `1024x680`, `1440x900`, `2560x1440`, and `3440x1440` (21:9), with a `5120x1440` super-ultrawide spot check. Layout decisions use the effective width after app zoom, not the raw window width.
+- Below 1200px viewport width the record inspector becomes a fixed elevated sheet above the grid. The docked inspector appears at 1200px and wider. The grid pane keeps at least 480px of width in both modes. Below 800px the sheet leaves a 24px dimmed edge and adds an `.inspector-scrim`; click-outside, the close button, and Escape dismiss it. The 30px live strip is removed.
+- At 800px and narrower the toolbar keeps the sidebar toggle, workspace name, and a 28px search trigger; the view switcher and right toolbar move into `⌘K`. The table sub-toolbar keeps the filter, column select, a 28px `More table actions` menu, and `+ New Record`; `+ Column` and `Export` live in that menu. The status bar hides latency and the journal label. Form Studio and Schema render a width notice with `Back to Table` instead of a broken split layout. The native Tauri minimum width remains 1080px; compact mode is a browser/future-floor contract.
+- The containment, overflow, alignment, and virtualization laws are verified at `390x844` and `768x1024` for compact chrome, and at `820x840`, `1024x680`, `1440x900`, `2560x1440`, and `3440x1440` (21:9), with a `5120x1440` super-ultrawide spot check. Layout decisions use the effective width after app zoom, not the raw window width.
 - On wide and ultra-wide displays, non-grid content keeps a readable measure: the schema `COLUMNS`/`RELATIONS` editor caps at 960px, form canvases at 920px, modals at 660px to 980px by kind, and empty-state copy at 460px. `DataGrid` uses the full available width so wide tables stay useful.
-- At `prefers-contrast: more`, borders strengthen and secondary/tertiary text tokens meet at least 4.5:1 against their surfaces. Control borders meet at least 3:1.
+- Control boundaries meet at least 3:1 in both themes at default contrast: `rgba(0,0,0,0.45)` over the light field resolves to ~3.36:1; `rgba(255,255,255,0.38)` over the dark field resolves to ~3.57:1. Structural hairlines remain below that; they divide rather than identify controls.
+- At `prefers-contrast: more`, borders strengthen further and secondary/tertiary text tokens meet at least 4.5:1 against their surfaces.
+- Text columns omit the repeated `Aa` type glyph in the grid header. The type remains in the sort tooltip; non-text columns keep a visible glyph. The label aligns with the cell text below it.
 - App zoom shortcuts (`⌘+`, `⌘-`, `⌘0`) scale the whole shell in 25% steps from 100% to 200%. The scaled shell still occupies exactly one viewport; media-style layout thresholds follow `window.innerWidth / zoom`.
 - The sidebar hairline runs from `y = 0` to the window bottom. The status bar belongs to the main pane and never cuts through the sidebar.
 
@@ -53,6 +56,8 @@ Toolbar geometry:
 - The sidebar drawer's header close button returns focus to the toolbar toggle.
 - In Form Studio the palette supports Tab to focus and Enter or Space to add an item. Palette items also support drag and drop.
 - Tab reaches existing Form Studio canvas items. Enter or Space selects the focused item and opens its inspector.
+- Icon controls expose the action in their accessible name. Undo and redo read `Undo <action>` and `Redo <action>`, never the bare action label. The search trigger reads `Search records or run a command` at every width.
+- Menus close on Escape and outside pointer down. The compact table menu returns focus to its trigger.
 
 ### Inactive window
 
@@ -79,7 +84,30 @@ Toolbar geometry:
 
 - Inline grid editors and inspector fields set `dir="auto"` so mixed Arabic/Hebrew and Latin text isolate correctly.
 - Enter during IME composition is owned by the input method and never commits or dismisses an editor. Commit resumes after `compositionend`.
+- Table filtering applies 240ms after typing stops, or immediately on Enter. Escape clears. The debounce never fires during IME composition; it resumes on `compositionend`.
+- Form Studio shows `Unsaved` while the draft differs from the saved layout. `New Form` asks before discarding a dirty draft. The form inspector no longer repeats static Layout/Grid/Row Height/Items readouts; it asks the user to select an item.
 - Date-only values round-trip as stored `YYYY-MM-DD` strings in every timezone; rendering never constructs a local `Date` for a calendar-only value.
+
+### Data states and feedback
+
+- Empty workspace: `Create your first table` with `New Table` and `Load Sample Workspace`, plus one sentence explaining tables, columns, and records. The status bar reads `No tables yet`. There is no separate stepper.
+- Empty schema: `No tables to relate` with `New Table` and `Load Sample Workspace`.
+- Empty table: `No records in <table>` with `+ New Record`. Filtered empty: `No records match “<query>”` with `Clear Filter`.
+- Initial load: centered `Loading records in <table>…`; subsequent loads use a `Loading rows` pill. The scroll viewport carries `aria-busy`.
+- Page failure with rows: a persistent inline bar `Couldn't refresh records. <plain cause>` with `Retry`; rows stay. The failure does not also produce a toast. A failure with no rows uses a centered `Couldn't load records` + `Try Again` state.
+- Inspector autosave reports `Saving…`, then `✓ Saved` or `Not saved` in a polite live region. A saved state persists until the next edit or record change; a failure persists with a `Retry` that replays the failed field value. The draft record reports `Couldn't create record. Try again.` in its footer.
+- Filtered counts read `1 match` / `0 matches`; unfiltered counts read `3 rows`; a partial keyset read adds `200 loaded`.
+- Counts and filtered counts come from the page's `total_rows`, never from the unfiltered table metadata.
+- The grid exposes `role=grid`, `rowgroup`, `row`, `columnheader`, and `gridcell`; headers carry `aria-sort`; the viewport carries `aria-rowcount`, `aria-colcount`, and `aria-activedescendant`. Initial empty/loading states are a labelled region, never a grid with non-row children; the page-load pill inside a populated grid is presentational.
+- A 24px right-edge fade marks grid overflow until the scroll reaches the end.
+
+### Schema management
+
+- The active table name is a 15px semibold title that is borderless at rest and shows a control border on hover/focus. The duplicate table select is gone; the relation graph and sidebar provide table context.
+- One `INDEX` label sits above the checkbox column; each checkbox keeps an `Index <column>` accessible name.
+- Column names are borderless at rest and show a control border on hover/focus. Schema rows are 34px.
+- `Delete Table…` and `Delete relation …` are neutral at rest and danger on hover. The destructive confirmation remains.
+- `No relations yet` is the empty copy; section counts are not repeated in the editor.
 
 ### Selection and drafts
 
@@ -101,6 +129,8 @@ Toolbar geometry:
 - The sticky grid header and sticky portal header have no shadow at `scrollTop === 0`. Once scrolled, they show a 1px bottom hairline. The surface itself has no permanent heavy border.
 - The record history sheet is inline and non-modal inside the inspector. It uses the inspector's 16px padding, caps at 42% of the inspector height, and scrolls inside itself. It never traps focus or dismisses the record.
 - The Index Advisor pill is a 20px capsule in the status bar with 11px status typography, one action, and one dismiss control. Long column names ellipsize; the pill never widens the status bar.
+- The `⌘K` results list scrolls the active row into view on arrow navigation. A resting pointer never changes the active row; only pointer movement does. The list caps at `min(500px, 100vh - 220px)` and rows are 28px. It has 12 commands when the sidebar is docked and 16 when the sidebar is an overlay; `Undo` and `Redo` are positions 2–3.
+- At 390x844 and 768x1024, the shell, toolbar, sub-toolbar, status bar, palette, and inspector sheet stay inside the viewport with no document scroll. The grid may scroll horizontally inside its own viewport.
 
 ### Dark mode surfaces
 
@@ -239,4 +269,18 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 | Form Studio portals | `changing the portal relation uses columns from the new child table` |
 | Form Studio save ownership | `the first form save keeps later Clients edits`, `the first form save keeps later Line Items edits`, `a delayed form save keeps the newer form selection on the same table` |
 | Table switches during edits | `a delayed form save keeps the newer table view`, `a delayed table rename keeps the newer table and record selection` |
+| Compact window chrome | `compact windows keep chrome contained and actions reachable @compact` |
+| Compact Form/Schema guard | `compact windows keep chrome contained and actions reachable @compact` |
+| Grid semantics | `the grid exposes row, column, sort, and active-cell semantics` |
+| Failed save recovery | `a failed field save keeps the failure visible and retries` |
+| Horizontal overflow cue | `horizontal overflow shows a fade until the end` |
+| Form dirty guard | `form studio warns before discarding a dirty draft` |
+| Compact WCAG scan | `axe WCAG 2.2 AA scan passes in a compact window @compact` |
+| Live filter and filtered counts | `filtering applies while typing and reports matches` |
+| Filter IME safety | `filter waits for IME composition to finish` |
+| Empty workspace command surface | `an empty workspace never offers table-only commands` |
+| Page error recovery | `a failed page read keeps the rows and offers retry` |
+| Autosave feedback | `inspector reports a completed autosave` |
+| 10,000-row virtualization and cursor paging | `ten thousand rows stay virtualized and page by cursor` |
+| Control border and body text contrast | `control borders and body text meet contrast` |
 | Inspector after undo and redo | `undo closes the inspector when its selected record is removed`, `redo closes the inspector when its selected record is removed` |

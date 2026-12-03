@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { Column, LayoutItem, Table, Value } from "../bindings";
 import { useStore } from "../store";
 import {
@@ -35,6 +35,10 @@ export function RecordPanel({
   const closeHistory = useStore((state) => state.closeHistory);
   const restoreRevision = useStore((state) => state.restoreRevision);
   const [pulse, setPulse] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">(
+    "idle",
+  );
+  const failedEdit = useRef<{ column: string; value: Value } | null>(null);
   const panelStyle = { "--inspector-w": `${width}px` } as CSSProperties;
 
   const table = schema?.tables.find((candidate) => candidate.name === activeTable);
@@ -44,6 +48,13 @@ export function RecordPanel({
     const timer = window.setTimeout(() => setPulse(null), 480);
     return () => window.clearTimeout(timer);
   }, [pulse]);
+
+  useEffect(() => {
+    // A save state belongs to one record. Selecting another record starts a
+    // fresh state; a successful save stays visible until the next edit.
+    setSaveStatus("idle");
+    failedEdit.current = null;
+  }, [selectedId, table?.name]);
 
   if (!table) {
     return (
@@ -92,10 +103,22 @@ export function RecordPanel({
     ) {
       return false;
     }
+    setSaveStatus("saving");
     const ok = await useStore
       .getState()
       .updateCell(table.name, selectedId, column, value);
-    if (ok) setPulse(column);
+    const current = useStore.getState();
+    if (current.selectedId !== selectedId || current.activeTable !== table.name) {
+      return false;
+    }
+    if (ok) {
+      failedEdit.current = null;
+      setPulse(column);
+      setSaveStatus("saved");
+    } else {
+      failedEdit.current = { column, value };
+      setSaveStatus("error");
+    }
     return ok;
   };
 
@@ -109,6 +132,34 @@ export function RecordPanel({
           </span>
           <h2>{recordTitle(table, bundle.record)}</h2>
         </div>
+        <span
+          className={`save-status ${saveStatus}`}
+          role="status"
+          aria-live="polite"
+        >
+          {saveStatus === "saving" && "Saving…"}
+          {saveStatus === "saved" && (
+            <>
+              <Icon name="check" size={11} strokeWidth={1.8} />
+              Saved
+            </>
+          )}
+          {saveStatus === "error" && (
+            <>
+              Not saved
+              <button
+                type="button"
+                className="save-retry"
+                onClick={() => {
+                  const failed = failedEdit.current;
+                  if (failed) void commit(failed.column, failed.value);
+                }}
+              >
+                Retry
+              </button>
+            </>
+          )}
+        </span>
         <div className="record-header-actions">
           <button
             type="button"
@@ -324,6 +375,7 @@ function DraftRecord({
     return initial;
   });
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const panelStyle = { "--inspector-w": `${width}px` } as CSSProperties;
   const columns = table.columns.filter((column) => !isComputedColumn(column));
   const fullWidth = draftFullWidth(columns);
@@ -337,8 +389,10 @@ function DraftRecord({
 
   const save = async () => {
     setSaving(true);
-    await useStore.getState().insertRecord(values);
+    setSaveFailed(false);
+    const ok = await useStore.getState().insertRecord(values);
     setSaving(false);
+    if (!ok) setSaveFailed(true);
   };
 
   return (
@@ -385,10 +439,12 @@ function DraftRecord({
         >
           Cancel
         </button>
-        <span className="draft-required">
+        <span className="draft-required" role="status">
           {missing.length > 0
             ? `Required: ${missing.map((column) => column.name).join(", ")}`
-            : ""}
+            : saveFailed
+              ? "Couldn't create record. Try again."
+              : ""}
         </span>
         <button
           type="button"

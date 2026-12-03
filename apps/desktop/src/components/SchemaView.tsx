@@ -8,6 +8,8 @@ export function SchemaView() {
   const schema = useStore((state) => state.schema);
   const activeTable = useStore((state) => state.activeTable);
   const openSchema = useStore((state) => state.openSchema);
+  const loadSample = useStore((state) => state.loadSample);
+  const busy = useStore((state) => state.busy);
   const [selectedTable, setSelectedTable] = useState(activeTable ?? "");
 
   useEffect(() => {
@@ -20,13 +22,53 @@ export function SchemaView() {
     setSelectedTable(activeTable ?? names[0] ?? "");
   }, [schema, activeTable, selectedTable]);
 
+  if ((schema?.tables.length ?? 0) === 0) {
+    return (
+      <div className="schema-view">
+        <div className="schema-toolbar">
+          <span className="toolbar-spacer" />
+          <button
+            type="button"
+            className="button compact"
+            onClick={() => openSchema("table")}
+          >
+            + Table
+          </button>
+        </div>
+        <div className="canvas-empty" data-testid="empty-schema">
+          <span className="empty-glyph">
+            <Icon name="grid" size={32} strokeWidth={1.2} />
+          </span>
+          <h2>No tables to relate</h2>
+          <p>
+            Create a table first. Relations connect two tables, and columns hold
+            each record&apos;s fields.
+          </p>
+          <div className="empty-actions">
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => openSchema("table")}
+            >
+              New Table
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={busy}
+              onClick={() => void loadSample()}
+            >
+              Load Sample Workspace
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="schema-view">
       <div className="schema-toolbar">
-        <span className="schema-title">
-          <Icon name="grid" size={13} strokeWidth={1.5} />
-          Relations &amp; Schema
-        </span>
         <span className="toolbar-spacer" />
         <button type="button" className="button compact" onClick={() => openSchema("table")}>
           + Table

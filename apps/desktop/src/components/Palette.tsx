@@ -13,7 +13,7 @@ interface Command {
   run: () => void;
 }
 
-export function Palette() {
+export function Palette({ showTableNavigation }: { showTableNavigation: boolean }) {
   const open = useStore((state) => state.paletteOpen);
   const setOpen = useStore((state) => state.setPaletteOpen);
   const notify = useStore((state) => state.notify);
@@ -21,6 +21,7 @@ export function Palette() {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [index, setIndex] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const activeRowRef = useRef<HTMLButtonElement>(null);
   const presence = usePresence(open, 110);
   useFocusTrap(open, dialogRef, presence.mounted);
 
@@ -59,7 +60,17 @@ export function Palette() {
     };
   }, [query, open, notify]);
 
-  const commands = useMemo(paletteCommands, []);
+  const schema = useStore((state) => state.schema);
+  const activeTable = useStore((state) => state.activeTable);
+  const undoState = useStore((state) => state.undoState);
+  const commands = useMemo(
+    () => paletteCommands(schema, activeTable, undoState, showTableNavigation),
+    [schema, activeTable, undoState, showTableNavigation],
+  );
+
+  useEffect(() => {
+    activeRowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [index]);
 
   if (!presence.mounted) return null;
 
@@ -135,8 +146,9 @@ export function Palette() {
                 <button
                   type="button"
                   key={command.id}
+                  ref={index === position ? activeRowRef : null}
                   className={`palette-row ${index === position ? "active" : ""}`}
-                  onMouseEnter={() => setIndex(position)}
+                  onMouseMove={() => setIndex(position)}
                   onClick={() => choose(position)}
                 >
                   <span>{command.label}</span>
@@ -154,8 +166,9 @@ export function Palette() {
                   <button
                     type="button"
                     key={`${hit.table}-${hit.row_id}`}
+                    ref={index === position ? activeRowRef : null}
                     className={`palette-row ${index === position ? "active" : ""}`}
-                    onMouseEnter={() => setIndex(position)}
+                    onMouseMove={() => setIndex(position)}
                     onClick={() => choose(position)}
                   >
                     <span className="hit-table">{hit.table}</span>
@@ -172,6 +185,7 @@ export function Palette() {
             <div className="palette-empty">
               <Icon name="search" size={18} />
               <p>No records or commands match “{query}”.</p>
+              <span>Try a table name, a column, or a value in a record.</span>
             </div>
           )}
         </div>
@@ -189,44 +203,91 @@ export function Palette() {
   );
 }
 
-function paletteCommands(): Command[] {
+function paletteCommands(
+  schema: ReturnType<typeof useStore.getState>["schema"],
+  activeTable: string | null,
+  undoState: ReturnType<typeof useStore.getState>["undoState"],
+  showTableNavigation: boolean,
+): Command[] {
   const state = useStore.getState();
+  const tables = showTableNavigation
+    ? (schema?.tables ?? []).map((table) => ({
+        id: `go-${table.name}`,
+        label: `Go to ${table.name}`,
+        hint: table.name === activeTable ? "current" : "",
+        run: () => {
+          void state.selectTable(table.name);
+        },
+      }))
+    : [];
+  const hasTables = (schema?.tables.length ?? 0) > 0;
   return [
-    {
-      id: "new-record",
-      label: "New record",
-      hint: "⌘N",
-      run: () => state.beginCreate(),
-    },
-    {
-      id: "import",
-      label: "Import CSV or JSON",
-      hint: "⇧⌘I",
-      run: () => state.setImportOpen(true),
-    },
-    {
-      id: "print",
-      label: "Print or export PDF",
-      hint: "⌘P",
-      run: () => state.setPrintOpen(true),
-    },
-    {
-      id: "form",
-      label: "Open Form Studio",
-      hint: "",
-      run: () => state.setView("form"),
-    },
+    ...(hasTables
+      ? [
+          {
+            id: "new-record",
+            label: "New record",
+            hint: "⌘N",
+            run: () => state.beginCreate(),
+          },
+          ...(undoState.can_undo
+            ? [
+                {
+                  id: "undo",
+                  label: "Undo last change",
+                  hint: "⌘Z",
+                  run: () => void state.undo(),
+                },
+              ]
+            : []),
+          ...(undoState.can_redo
+            ? [
+                {
+                  id: "redo",
+                  label: "Redo last change",
+                  hint: "⇧⌘Z",
+                  run: () => void state.redo(),
+                },
+              ]
+            : []),
+          {
+            id: "import",
+            label: "Import CSV or JSON",
+            hint: "⇧⌘I",
+            run: () => state.setImportOpen(true),
+          },
+          {
+            id: "print",
+            label: "Print or export PDF",
+            hint: "⌘P",
+            run: () => state.setPrintOpen(true),
+          },
+          {
+            id: "form",
+            label: "Open Form Studio",
+            hint: "",
+            run: () => state.setView("form"),
+          },
+          {
+            id: "inspector",
+            label: "Toggle Inspector",
+            hint: "",
+            run: () => state.toggleInspector(),
+          },
+        ]
+      : [
+          {
+            id: "load-sample",
+            label: "Load sample workspace",
+            hint: "",
+            run: () => void state.loadSample(),
+          },
+        ]),
     {
       id: "schema",
       label: "Open Relations & Schema",
       hint: "",
       run: () => state.setView("schema"),
-    },
-    {
-      id: "inspector",
-      label: "Toggle Inspector",
-      hint: "",
-      run: () => state.toggleInspector(),
     },
     {
       id: "audit",
@@ -240,12 +301,27 @@ function paletteCommands(): Command[] {
       hint: "",
       run: () => state.openSchema("table"),
     },
-    {
-      id: "new-relation",
-      label: "New relation",
-      hint: "",
-      run: () => state.openSchema("relation"),
-    },
+    ...(hasTables
+      ? [
+          {
+            id: "new-relation",
+            label: "New relation",
+            hint: "",
+            run: () => state.openSchema("relation"),
+          },
+        ]
+      : []),
+    ...(activeTable && hasTables
+      ? [
+          {
+            id: "new-column",
+            label: `Add column to ${activeTable}`,
+            hint: "",
+            run: () => state.openSchema("column", activeTable),
+          },
+        ]
+      : []),
+    ...tables,
     {
       id: "appearance",
       label: "Appearance…",

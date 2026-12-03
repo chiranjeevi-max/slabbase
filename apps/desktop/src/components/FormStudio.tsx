@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Layout, LayoutItem, Table } from "../bindings";
 import { useStore } from "../store";
+import { confirmDestructive } from "../native";
 import { newItemId } from "../types";
 import { Icon } from "./Icons";
 import { ItemInspector, StudioItem } from "./StudioItem";
@@ -52,7 +53,7 @@ function StudioEditor({
 }) {
   const {
     schema, inspectorOpen, update, selectedId, setSelectedId, startForm, save, saving,
-    setDragItem, relations, portalRelation, setPortalRelation,
+    dirty, setDragItem, relations, portalRelation, setPortalRelation,
   } = state;
   const selected = layout.items.find((item) => item.id === selectedId) ?? null;
 
@@ -83,6 +84,11 @@ function StudioEditor({
             aria-label="Form name"
             onChange={(event) => update({ ...layout, name: event.target.value })}
           />
+          {dirty && (
+            <span className="studio-dirty" role="status">
+              Unsaved
+            </span>
+          )}
         </div>
         <div className="studio-actions">
           <select
@@ -158,24 +164,9 @@ function StudioEditor({
               />
             ) : (
               <div className="inspector-body">
-                <span className="palette-heading">Form</span>
-                <div className="inspector-readout">
-                  <span>Layout</span>
-                  <span>{layout.name || "Unsaved"}</span>
-                </div>
-                <div className="inspector-readout">
-                  <span>Grid</span>
-                  <span>{layout.grid.columns} columns</span>
-                </div>
-                <div className="inspector-readout">
-                  <span>Row Height</span>
-                  <span>{ROW_HEIGHT} px</span>
-                </div>
-                <div className="inspector-readout">
-                  <span>Items</span>
-                  <span>{layout.items.length}</span>
-                </div>
-                <p className="inspector-hint">Select an item to adjust its grid position.</p>
+                <p className="inspector-hint">
+                  Select an item on the canvas to adjust its position.
+                </p>
               </div>
             )}
           </aside>
@@ -198,6 +189,7 @@ function useStudioState() {
   const [snap, setSnap] = useState<GridRect | null>(null);
   const [dragItem, setCurrentDragItem] = useState<StudioItemSource | null>(null);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [guide, setGuide] = useState<GridRect | null>(null);
   const layoutRef = useRef<Layout | null>(null);
   const loadedLayout = useRef<{ key: string; updatedAt: number } | null>(null);
@@ -223,14 +215,28 @@ function useStudioState() {
 
   const update = (next: Layout) => {
     dirtyRef.current = true;
+    setDirty(true);
     setLayout(next);
   };
 
   const startForm = () => {
     if (!table) return;
-    pendingSave.current = null;
-    setSelectedId(null);
-    update(defaultLayout(table));
+    const begin = () => {
+      pendingSave.current = null;
+      setSelectedId(null);
+      update(defaultLayout(table));
+    };
+    if (!dirty) {
+      begin();
+      return;
+    }
+    void confirmDestructive(
+      "Discard the unsaved form changes and start a new form?",
+      "Discard Changes",
+      "Discard",
+    ).then((ok) => {
+      if (ok) begin();
+    });
   };
 
   const save = async () => {
@@ -251,6 +257,7 @@ function useStudioState() {
 
     const editedSinceSave = draft !== snapshot;
     dirtyRef.current = editedSinceSave;
+    setDirty(editedSinceSave);
     loadedLayout.current = { key: `${saved.table}|${saved.id}`, updatedAt: saved.updated_at };
     setLayout(editedSinceSave ? { ...draft, id: saved.id, updated_at: saved.updated_at } : saved);
     if (current.activeLayoutId !== saved.id) useStore.setState({ activeLayoutId: saved.id });
@@ -285,6 +292,7 @@ function useStudioState() {
     setPortalRelation(relations[0]?.name ?? "");
     loadedLayout.current = { key, updatedAt };
     dirtyRef.current = false;
+    setDirty(false);
     pendingSave.current = null;
   }, [schema, activeTable, activeLayoutId, key, relations, setLayout]);
 
@@ -303,7 +311,7 @@ function useStudioState() {
 
   return {
     schema, inspectorOpen, layout, update, startForm, selectedId, setSelectedId,
-    snap, setSnap, dragItem, setDragItem, save, saving, guide, setGuide,
+    snap, setSnap, dragItem, setDragItem, save, saving, dirty, guide, setGuide,
     table, relations, portalRelation, setPortalRelation,
   };
 }

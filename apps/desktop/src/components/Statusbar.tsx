@@ -145,12 +145,20 @@ function WorkspaceStatus() {
   const auditOpen = useStore((state) => state.auditOpen);
   const audit = useStore((state) => state.audit);
   const rows = useStore((state) => state.rows);
+  const totalRows = useStore((state) => state.totalRows);
+  const hasMore = useStore((state) => state.hasMore);
+  const filters = useStore((state) => state.filters);
   const elapsedMs = useStore((state) => state.elapsedMs);
 
   const count = activeTable
-    ? (info?.tables.find((table) => table.name === activeTable)?.rowCount ??
+    ? (totalRows ??
+      info?.tables.find((table) => table.name === activeTable)?.rowCount ??
       rows.length)
     : 0;
+  const countLabel =
+    filters.length > 0
+      ? `${count.toLocaleString()} ${count === 1 ? "match" : "matches"}`
+      : `${count.toLocaleString()} ${count === 1 ? "row" : "rows"}`;
   const showLatency = rows.length > 0 && elapsedMs > 0;
   const formLayout =
     schema?.layouts.find((layout) => layout.id === activeLayoutId) ??
@@ -187,18 +195,26 @@ function WorkspaceStatus() {
           <span className="status-separator" aria-hidden="true">
             ·
           </span>
-          <span>{count.toLocaleString()} rows</span>
-          {showLatency && (
+          <span aria-live="polite">{countLabel}</span>
+          {hasMore && (
             <>
               <span className="status-separator" aria-hidden="true">
                 ·
               </span>
-              <span className="status-mono">{elapsedMs.toFixed(1)} ms</span>
+              <span>{rows.length.toLocaleString()} loaded</span>
             </>
+          )}
+          {showLatency && (
+            <span className="status-latency" title="Last page read">
+              <span className="status-separator" aria-hidden="true">
+                ·
+              </span>
+              <span className="status-mono">{elapsedMs.toFixed(1)} ms</span>
+            </span>
           )}
         </>
       ) : (
-        <span>No table selected</span>
+        <span>No tables yet</span>
       )}
     </div>
   );

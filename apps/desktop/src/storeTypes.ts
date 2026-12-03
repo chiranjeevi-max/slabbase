@@ -53,8 +53,10 @@ export interface AppStore {
   rows: SlabRecord[];
   nextCursor: PageQuery["cursor"];
   hasMore: boolean;
+  totalRows: number | null;
   elapsedMs: number;
   loadingRows: boolean;
+  pageError: string | null;
   sort: SortSpec[];
   filters: Filter[];
   filterColumn: string;

@@ -160,6 +160,9 @@ export function Toolbar({
             className="search-trigger"
             onClick={() => setPaletteOpen(true)}
             title="Search records and commands (⌘K)"
+            aria-label="Search records or run a command"
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Meta+K"
             data-testid="search-trigger"
           >
             <Icon name="search" size={13} strokeWidth={1.5} />
@@ -176,8 +179,11 @@ export function Toolbar({
               <button
                 type="button"
                 className="icon-control"
-                title={`${undoState.undo_label ?? "Undo"} (⌘Z)`}
-                aria-label={undoState.undo_label ?? "Undo"}
+                title={`${undoState.undo_label ? `Undo ${undoState.undo_label.toLowerCase()}` : "Undo"} (⌘Z)`}
+                aria-label={
+                  undoState.undo_label ? `Undo ${undoState.undo_label}` : "Undo"
+                }
+                aria-keyshortcuts="Meta+Z"
                 disabled={!undoState.can_undo}
                 onClick={() => void useStore.getState().undo()}
               >
@@ -186,8 +192,11 @@ export function Toolbar({
               <button
                 type="button"
                 className="icon-control"
-                title={`${undoState.redo_label ?? "Redo"} (⇧⌘Z)`}
-                aria-label={undoState.redo_label ?? "Redo"}
+                title={`${undoState.redo_label ? `Redo ${undoState.redo_label.toLowerCase()}` : "Redo"} (⇧⌘Z)`}
+                aria-label={
+                  undoState.redo_label ? `Redo ${undoState.redo_label}` : "Redo"
+                }
+                aria-keyshortcuts="Meta+Shift+Z"
                 disabled={!undoState.can_redo}
                 onClick={() => void useStore.getState().redo()}
               >

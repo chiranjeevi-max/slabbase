@@ -82,13 +82,15 @@ export const useStore = create<AppStore>((set, get) => {
         rows: [],
         hasMore: false,
         nextCursor: null,
+        totalRows: null,
         elapsedMs: 0,
         loadingRows: false,
+        pageError: null,
       });
       return;
     }
     const token = ++pageRequest;
-    set({ loadingRows: true });
+    set({ loadingRows: true, pageError: null });
     try {
       const query: PageQuery = {
         table: state.activeTable,
@@ -104,15 +106,20 @@ export const useStore = create<AppStore>((set, get) => {
         rows: frameRecords(page),
         nextCursor: page.next_cursor,
         hasMore: page.next_cursor !== null,
+        totalRows: page.total_rows,
         elapsedMs: page.elapsed_ms,
         indexHint: page.index_hint,
         loadingRows: false,
+        pageError: null,
       });
     } catch (error) {
       if (token !== pageRequest) return;
       set({ loadingRows: false });
       if (isCancelledError(error)) return;
-      notifyError(error);
+      // The grid owns this failure: a persistent inline bar with Retry is
+      // clearer than a transient toast that competes with it. Keep the stable
+      // error code out of the sentence; the UI reports the cause in plain text.
+      set({ pageError: describeError(error).message });
     }
   };
 
@@ -145,8 +152,10 @@ export const useStore = create<AppStore>((set, get) => {
     rows: [],
     nextCursor: null,
     hasMore: false,
+    totalRows: null,
     elapsedMs: 0,
     loadingRows: false,
+    pageError: null,
     sort: [],
     filters: [],
     filterColumn: "id",
@@ -205,7 +214,9 @@ export const useStore = create<AppStore>((set, get) => {
         rows: [],
         nextCursor: null,
         hasMore: true,
+        totalRows: null,
         loadingRows: false,
+        pageError: null,
         sort: [],
         filters: [],
         filterText: "",
@@ -302,7 +313,7 @@ export const useStore = create<AppStore>((set, get) => {
         filters: state.filters,
         search: null,
       };
-      set({ loadingRows: true });
+      set({ loadingRows: true, pageError: null });
       try {
         const page = await api.pageRows(query);
         if (token !== pageRequest) return;
@@ -313,7 +324,9 @@ export const useStore = create<AppStore>((set, get) => {
             rows: [...current.rows, ...appended],
             nextCursor: page.next_cursor,
             hasMore: page.next_cursor !== null,
+            totalRows: page.total_rows,
             loadingRows: false,
+            pageError: null,
             elapsedMs: page.elapsed_ms,
             indexHint: page.index_hint ?? current.indexHint,
           };
@@ -322,7 +335,7 @@ export const useStore = create<AppStore>((set, get) => {
         if (token !== pageRequest) return;
         set({ loadingRows: false });
         if (isCancelledError(error)) return;
-        notifyError(error);
+        set({ pageError: describeError(error).message });
       }
     },
 

@@ -39,6 +39,7 @@ export function App() {
   const info = useStore((state) => state.info);
   const view = useStore((state) => state.view);
   const inspectorOpen = useStore((state) => state.inspectorOpen);
+  const setInspectorOpen = useStore((state) => state.setInspectorOpen);
   const tables = useStore((state) => state.schema?.tables.length ?? 0);
   const native = isTauri();
 
@@ -62,6 +63,7 @@ export function App() {
   const effectiveWidth = viewportWidth / zoom;
   const isNarrowSidebar = narrowQuery || effectiveWidth < 1080;
   const isInspectorOverlay = inspectorQuery || effectiveWidth < 1200;
+  const isCompactWindow = effectiveWidth < 800;
   const inspectorPresence = usePresence(view === "table" && inspectorOpen, 110);
   const sidebarToggleRef = useRef<() => void>(() => {});
   const lastMenuUndoRef = useRef(0);
@@ -82,6 +84,7 @@ export function App() {
 
   useWorkspaceShortcuts({
     isNarrowSidebar,
+    isCompactWindow,
     sidebarOverlay,
     zoom,
     setZoom,
@@ -160,7 +163,9 @@ export function App() {
           <>
             <div className="app-body">
               <main className={`workspace ${view === "form" ? "studio-view" : ""}`}>
-                {tables === 0 ? (
+                {isCompactWindow && tables > 0 && view !== "table" ? (
+                  <CompactViewNotice view={view} />
+                ) : tables === 0 && view !== "schema" ? (
                   <EmptyWorkspace />
                 ) : view === "schema" ? (
                   <SchemaView />
@@ -172,6 +177,13 @@ export function App() {
               </main>
               {view === "table" && inspectorPresence.mounted && (
                 <>
+                  {inspectorOpen && isCompactWindow && (
+                    <div
+                      className="inspector-scrim"
+                      role="presentation"
+                      onClick={() => setInspectorOpen(false)}
+                    />
+                  )}
                   {inspectorOpen && !isInspectorOverlay && (
                     <PaneResizer
                       side="right"
@@ -198,7 +210,7 @@ export function App() {
       <SchemaDialog />
       <ImportDialog />
       <PrintDialog />
-      <Palette />
+      <Palette showTableNavigation={isNarrowSidebar} />
       <AuditDrawer />
       <Toasts />
     </div>
@@ -270,6 +282,7 @@ function useNativeMenu(
 
 function useWorkspaceShortcuts({
   isNarrowSidebar,
+  isCompactWindow,
   sidebarOverlay,
   zoom,
   setZoom,
@@ -278,6 +291,7 @@ function useWorkspaceShortcuts({
   lastMenuUndoRef,
 }: {
   isNarrowSidebar: boolean;
+  isCompactWindow: boolean;
   sidebarOverlay: boolean;
   zoom: number;
   setZoom: (zoom: number) => void;
@@ -355,12 +369,14 @@ function useWorkspaceShortcuts({
         else if (isNarrowSidebar && sidebarOverlay) {
           document.querySelector<HTMLElement>('[data-testid="sidebar-toggle"]')?.focus();
           setSidebarOverlay(false);
+        } else if (isCompactWindow && state.inspectorOpen && !editing) {
+          state.setInspectorOpen(false);
         }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [isNarrowSidebar, sidebarOverlay, zoom, setZoom, setSidebarOverlay, sidebarToggleRef, lastMenuUndoRef]);
+  }, [isNarrowSidebar, isCompactWindow, sidebarOverlay, zoom, setZoom, setSidebarOverlay, sidebarToggleRef, lastMenuUndoRef]);
 }
 
 function EmptyWorkspace() {
@@ -373,8 +389,11 @@ function EmptyWorkspace() {
       <span className="empty-glyph">
         <Icon name="table" size={32} strokeWidth={1.2} />
       </span>
-      <h2>No tables yet</h2>
-      <p>Create a table, or load the sample studio.</p>
+      <h2>Create your first table</h2>
+      <p>
+        Tables hold your records. Name one, add the columns you need, then start
+        entering data.
+      </p>
       <div className="empty-actions">
         <button type="button" className="button primary" onClick={() => openSchema("table")}>
           New Table
@@ -386,6 +405,32 @@ function EmptyWorkspace() {
           onClick={() => void loadSample()}
         >
           Load Sample Workspace
+        </button>
+      </div>
+
+    </div>
+  );
+}
+
+function CompactViewNotice({ view }: { view: "form" | "schema" }) {
+  const setView = useStore((state) => state.setView);
+  const form = view === "form";
+  return (
+    <div
+      className="canvas-empty compact-notice"
+      data-testid="compact-view-notice"
+    >
+      <span className="empty-glyph">
+        <Icon name={form ? "form" : "grid"} size={32} strokeWidth={1.2} />
+      </span>
+      <h2>{form ? "Form Studio" : "Relations & Schema"} needs a wider window</h2>
+      <p>
+        Drag the window wider to {form ? "design forms" : "edit tables and relations"}.
+        Your records stay available in Table view.
+      </p>
+      <div className="empty-actions">
+        <button type="button" className="button primary" onClick={() => setView("table")}>
+          Back to Table
         </button>
       </div>
     </div>

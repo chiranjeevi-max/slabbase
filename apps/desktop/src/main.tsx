@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { applyAppearance, initialAppearance } from "./appearance";
 import { isTauri } from "./native";
 import "./styles/tokens.css";
@@ -15,4 +16,8 @@ if (!container) {
   throw new Error("missing #root element");
 }
 
-createRoot(container).render(<App />);
+createRoot(container).render(
+  <AppErrorBoundary>
+    <App />
+  </AppErrorBoundary>,
+);
