@@ -35,8 +35,8 @@ Toolbar geometry:
 - No chrome container may produce an unintended horizontal scrollbar. This covers the toolbar, sidebar, table sub-toolbar, inspector, status bar, command palette, context menu, and appearance popover.
 - Data grids may scroll inside their own viewport when columns exceed the pane. Portal grids may scroll inside their own bordered viewport when columns exceed the inspector. The surrounding chrome must not scroll or clip content outside its bounds.
 - Below 1080px viewport width the sidebar becomes a fixed overlay drawer with a scrim, outside-click dismissal, Escape dismissal, and focus return. The main pane keeps its full width.
-- Below 1200px viewport width the record inspector becomes a fixed elevated sheet above the grid. The docked inspector appears at 1200px and wider. The grid pane keeps at least 480px of width in both modes. Below 800px the sheet leaves a 24px dimmed edge and adds an `.inspector-scrim`; click-outside, the close button, and Escape dismiss it. The 30px live strip is removed.
-- At 800px and narrower the toolbar keeps the sidebar toggle, workspace name, and a 28px search trigger; the view switcher and right toolbar move into `⌘K`. The table sub-toolbar keeps the filter, column select, a 28px `More table actions` menu, and `+ New Record`; `+ Column` and `Export` live in that menu. The status bar hides latency and the journal label. Form Studio and Schema render a width notice with `Back to Table` instead of a broken split layout. The native Tauri minimum width remains 1080px; compact mode is a browser/future-floor contract.
+- Below 1200px viewport width the record inspector becomes a fixed elevated sheet above the grid. The docked inspector appears at 1200px and wider. The grid pane keeps at least 480px of width in both modes. Below 800px the sheet leaves a 24px dimmed edge and adds an `.inspector-scrim`; click-outside, the close button, and Escape dismiss it.
+- At 800px and narrower the toolbar keeps the sidebar toggle, workspace name, and a 28px search trigger; the view switcher and right toolbar move into `⌘K`. The table sub-toolbar keeps the filter, column select, a 28px `More table actions` menu, and `+ New Record`; `+ Column` and `Export` live in that menu. The status bar hides latency and the journal label. Form Studio and Schema render a width notice with `Back to Table`. The native Tauri minimum width remains 1080px; compact mode is a browser/future-floor contract.
 - The containment, overflow, alignment, and virtualization laws are verified at `390x844` and `768x1024` for compact chrome, and at `820x840`, `1024x680`, `1440x900`, `2560x1440`, and `3440x1440` (21:9), with a `5120x1440` super-ultrawide spot check. Layout decisions use the effective width after app zoom, not the raw window width.
 - On wide and ultra-wide displays, non-grid content keeps a readable measure: the schema `COLUMNS`/`RELATIONS` editor caps at 960px, form canvases at 920px, modals at 660px to 980px by kind, and empty-state copy at 460px. `DataGrid` uses the full available width so wide tables stay useful.
 - Control boundaries meet at least 3:1 in both themes at default contrast: `rgba(0,0,0,0.45)` over the light field resolves to ~3.36:1; `rgba(255,255,255,0.38)` over the dark field resolves to ~3.57:1. Structural hairlines remain below that; they divide rather than identify controls.
@@ -85,16 +85,16 @@ Toolbar geometry:
 - Inline grid editors and inspector fields set `dir="auto"` so mixed Arabic/Hebrew and Latin text isolate correctly.
 - Enter during IME composition is owned by the input method and never commits or dismisses an editor. Commit resumes after `compositionend`.
 - Table filtering applies 240ms after typing stops, or immediately on Enter. Escape clears. The debounce never fires during IME composition; it resumes on `compositionend`.
-- Form Studio shows `Unsaved` while the draft differs from the saved layout. `New Form` asks before discarding a dirty draft. The form inspector no longer repeats static Layout/Grid/Row Height/Items readouts; it asks the user to select an item.
+- Form Studio shows `Unsaved` while the draft differs from the saved layout. `New Form` asks before discarding a dirty draft. When no item is selected, the form inspector shows a prompt to select one.
 - Date-only values round-trip as stored `YYYY-MM-DD` strings in every timezone; rendering never constructs a local `Date` for a calendar-only value.
 
 ### Data states and feedback
 
-- Empty workspace: `Create your first table` with `New Table` and `Load Sample Workspace`, plus one sentence explaining tables, columns, and records. The status bar reads `No tables yet`. There is no separate stepper.
+- Empty workspace: `Create your first table` with `New Table` and `Load Sample Workspace`, plus one sentence explaining tables, columns, and records. The status bar reads `No tables yet`.
 - Empty schema: `No tables to relate` with `New Table` and `Load Sample Workspace`.
 - Empty table: `No records in <table>` with `+ New Record`. Filtered empty: `No records match “<query>”` with `Clear Filter`.
 - Initial load: centered `Loading records in <table>…`; subsequent loads use a `Loading rows` pill. The scroll viewport carries `aria-busy`.
-- Page failure with rows: a persistent inline bar `Couldn't refresh records. <plain cause>` with `Retry`; rows stay. The failure does not also produce a toast. A failure with no rows uses a centered `Couldn't load records` + `Try Again` state.
+- Page failure with rows: a persistent inline bar `Couldn't refresh records. <plain cause>` with `Retry`; rows stay. The inline bar is the single error surface. A failure with no rows uses a centered `Couldn't load records` + `Try Again` state.
 - Inspector autosave reports `Saving…`, then `✓ Saved` or `Not saved` in a polite live region. A saved state persists until the next edit or record change; a failure persists with a `Retry` that replays the failed field value. The draft record reports `Couldn't create record. Try again.` in its footer.
 - Filtered counts read `1 match` / `0 matches`; unfiltered counts read `3 rows`; a partial keyset read adds `200 loaded`.
 - Counts and filtered counts come from the page's `total_rows`, never from the unfiltered table metadata.
@@ -103,7 +103,7 @@ Toolbar geometry:
 
 ### Schema management
 
-- The active table name is a 15px semibold title that is borderless at rest and shows a control border on hover/focus. The duplicate table select is gone; the relation graph and sidebar provide table context.
+- The active table name is a 15px semibold title that is borderless at rest and shows a control border on hover/focus. Select the active table from the relation graph; the schema manager uses the active table name as its title.
 - One `INDEX` label sits above the checkbox column; each checkbox keeps an `Index <column>` accessible name.
 - Column names are borderless at rest and show a control border on hover/focus. Schema rows are 34px.
 - `Delete Table…` and `Delete relation …` are neutral at rest and danger on hover. The destructive confirmation remains.

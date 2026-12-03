@@ -1,14 +1,14 @@
 # SlabBase
 
-SlabBase is a native Mac database and form studio for the work FileMaker has traditionally owned: typed relational tables, snap-to-grid form layouts, live child portals, and printable reports. Every workspace is an ordinary SQLite 3 database in WAL mode, so the same records remain readable with `sqlite3` today and with any SQLite client you can still build twenty years from now — no account, no lock-in, no proprietary container.
+SlabBase is a native Mac database and form studio for the work FileMaker has traditionally owned: typed relational tables, snap-to-grid form layouts, live child portals, and printable reports. Every workspace is an ordinary SQLite 3 database in WAL mode, so the same records remain readable with `sqlite3` today and with any SQLite client you can still build twenty years from now. The file is yours: local, open, and portable.
 
 ![SlabBase in light mode: the Clients grid beside the record inspector and a live Client Projects portal](docs/screenshots/table-inspector-light.png)
 
 ## Visual tour
 
-### Forms that bind to the schema, not beside it
+### Forms that live with the schema
 
-![Form Studio in dark mode: the Client Record drafting grid, field palette, and item inspector](docs/screenshots/form-studio-dark.png)
+![Form Studio in dark mode: the Client Record drafting grid, field palette, and inspector](docs/screenshots/form-studio-dark.png)
 
 Fields, sections, labels, and child portals are placed on a 12-column grid with 30-pixel rows; the layout is stored as validated JSON in `_slab_layouts`, and every field resolves against the live table schema.
 
@@ -20,13 +20,13 @@ The split view keeps the typed column editor and the relation graph on the same 
 
 ### Revisions you can read without a server
 
-![Record time travel in dark mode: a City field revision showing San Francisco → Oakland](docs/screenshots/time-travel-dark.png)
+![Record history in dark mode: a Phone field revision showing an empty value → +1 415 555 0144](docs/screenshots/time-travel-dark.png)
 
 Every write appends a field-level before/after delta to `_slab_audit_log` and chains it with BLAKE3; `Restore` replays an earlier value as a new audited write that stays undoable with `⌘Z`.
 
 ## Why it feels fast
 
-Fast is a budget, not an adjective. These are release-build numbers from `cargo run --release -p slab-storage --example systems_bench` on Apple silicon. The fixtures, assertions, and measurement code are in the repository.
+Fast is a budget. These are release-build numbers from `cargo run --release -p slab-storage --example systems_bench` on Apple silicon. The fixtures, assertions, and measurement code are in the repository.
 
 | Path | Release measurement | Mechanism |
 | --- | ---: | --- |
@@ -48,7 +48,7 @@ The 100k pagination test asserts a 15 ms p95 in release builds. That budget cove
 - **Audit is part of the write.** The data mutation, rollup adjustment, FTS update, before/after delta, BLAKE3 chain entry, and inverse command commit together.
 - **No panics in shipping code.** Library crates deny `unwrap`, `expect`, and `panic`; errors carry stable `SLAB_E_*` codes such as `SLAB_E_CYCLE` and `SLAB_E_FK_VIOLATION`.
 
-## Open format, not a promise
+## A real SQLite file
 
 A `.slab` file is a SQLite 3 database. Point any SQLite client at it:
 
@@ -81,6 +81,7 @@ User data lives in ordinary tables with real foreign keys. SlabBase metadata liv
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — dependency graph, storage schema, reader/writer concurrency, pagination, rollups, audit chain, and failure containment.
 - [docs/DESIGN_CONTRACT.md](docs/DESIGN_CONTRACT.md) — the normative visual and interaction contract, enforced by the Playwright audit.
+- [DESIGN.md](DESIGN.md) — the SlabBase visual system: color, type, spacing, components, and voice.
 - [ROADMAP.md](ROADMAP.md) — shipped scope, next versions, known limits, and the workspace compatibility policy.
 - [CHANGELOG.md](CHANGELOG.md) — release history and the unreleased v1.0 scope.
 - [SECURITY.md](SECURITY.md) — reporting, scope, response targets, and security design notes.

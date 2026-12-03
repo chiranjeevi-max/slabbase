@@ -18,11 +18,18 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 - Streaming CSV and JSON import with inference, preview, and strict row validation.
 - CSV, JSON, and SQL export; paginated HTML preview and vector PDF reports.
 - Native macOS shell with System/Light/Dark themes, Solid/Glass vibrancy, seven accents plus custom hex, and three densities.
+- A design system guide covering color, typography, spacing, components, and voice.
 - `cargo-auditable`-compatible release binaries and compact tuple-array IPC frames.
 - GitHub CI, CodeQL, Scorecard, nightly mutation testing, and a draft release pipeline with CycloneDX SBOMs and Sigstore attestations.
 
 ### Changed
 
+- Reworked the table, inspector, schema, form, palette, and compact-window surfaces. The grid header no longer repeats a text-type glyph, the schema manager uses one index header and neutral delete actions, and Form Studio shows an unsaved state.
+- Table filtering now applies as you type, reports the filtered match count, and shows loaded rows separately from the total.
+- The inspector reports a persistent save state and offers Retry after a failed save.
+- A 24px edge fade marks hidden grid columns, and the compact table menu returns focus to its trigger after Escape.
+- Control boundaries now meet 3:1 non-text contrast in both themes, and the type system uses one normalized 10/11/12/13/15/20/28 scale instead of ad-hoc sizes.
+- The command palette lists tables and undo/redo, scrolls the active row into view, and no longer moves the selection under a resting pointer.
 - The UI audit runs on the Chromium build pinned by `@playwright/test` instead of the runner's system Chrome, and macOS CI and release jobs run on `macos-26`.
 - Bump the workspace format to 2 for audit hash scheme 2; an older build refuses the file instead of verifying scheme-2 entries with the scheme-1 algorithm and reporting false tampering.
 - Version 1.0.0 is locked across `Cargo.toml`, `apps/desktop/package.json`, and `apps/desktop/src-tauri/tauri.conf.json`.
@@ -30,6 +37,11 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Report filtered table counts from the filtered page instead of the unfiltered table metadata, and distinguish `1 match` from `3 rows`.
+- Expose the virtualized table as an ARIA grid with row and column counts, sort state, row selection, and an active descendant.
+- Keep records on screen when a page read fails and offer an inline `Retry`; use one persistent error voice instead of a duplicate toast.
+- Remove dead ends in a zero-table workspace: table-only palette commands are absent, Forms points to table creation, and Relations & Schema has a real empty state.
+- Guard table filtering against IME composition and make the compact table menu dismiss on Escape while returning focus to its trigger.
 - Keep the desktop shell inside the viewport when macOS classic scrollbars are active, and stabilize the macOS release timing and UI audit CI gates.
 - Round money multiplication and division once at the currency scale, widen decimal remainders before aligning, compare mixed-scale decimals exactly, and widen addition and subtraction before aligning so a representable mixed-scale sum is not rejected; `₹`/`$` totals no longer lose a cent to double rounding.
 - Reject a formula deeper than 128 levels or larger than 16 KiB before recursive consumers see it, drop the expression tree iteratively, and reject an over-limit stored formula at open before any migration so the file is left untouched.
