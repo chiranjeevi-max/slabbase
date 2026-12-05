@@ -122,7 +122,13 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
               setIndex(0);
             }}
             onKeyDown={(event) => {
+              // WebKit delivers the composition-committing Enter after
+              // compositionend, with keyCode 229 and isComposing already false.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Escape") {
+                // The window handler closes one layer per Escape; without this
+                // it would see the palette already closed and close the next.
+                event.stopPropagation();
                 setOpen(false);
               } else if (event.key === "ArrowDown") {
                 event.preventDefault();

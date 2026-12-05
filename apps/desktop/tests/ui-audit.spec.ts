@@ -3077,4 +3077,42 @@ test.describe("view routing edge cases", () => {
     expect(errors).toEqual([]);
   });
 
+  test("Escape in the palette leaves the audit drawer open", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "layered escape pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+4");
+    await expect(page.getByTestId("audit-drawer")).toBeVisible();
+    await page.keyboard.press("Meta+k");
+    await expect(page.getByTestId("command-palette")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("command-palette")).toBeHidden();
+    await expect(page.getByTestId("audit-drawer")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("IME composition Enter does not run a palette command", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "palette IME pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+k");
+    const search = page.getByLabel("Search records and commands");
+    await search.fill("Hiraya");
+    await expect(
+      page.getByTestId("command-palette").getByRole("button", { name: /Hiraya Ceramics/ }),
+    ).toBeVisible();
+    // WebKit reports the committing Enter with keyCode 229 after
+    // compositionend has already cleared isComposing.
+    await search.evaluate((node) => {
+      node.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }),
+      );
+    });
+    await page.waitForTimeout(120);
+    await expect(page.getByTestId("command-palette")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
 });

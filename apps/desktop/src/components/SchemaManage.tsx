@@ -134,6 +134,7 @@ export function SchemaManage({ schema, activeTable, onTableSelected }: SchemaMan
           aria-label="Table name"
           onChange={(event) => setTableName(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Enter") void onRenameTable();
           }}
         />
@@ -218,6 +219,7 @@ function ManagedColumns({
                 }
                 onBlur={() => void onRename(column)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === "Enter") {
                     event.currentTarget.blur();
                   }
