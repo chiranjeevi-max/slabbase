@@ -2906,3 +2906,55 @@ test.describe("interface states", () => {
     expect(errors).toEqual([]);
   });
 });
+
+test.describe("grid edge cases", () => {
+  test("a pointer click makes the clicked cell active", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active cell pass runs once");
+    const errors = await boot(page);
+    const grid = page.getByTestId("grid-scroll");
+    const cell = page.locator(
+      '[data-testid="grid-row"][data-record-id="2"] .grid-cell[aria-colindex="4"]',
+    );
+
+    await cell.click();
+    await expect(cell).toHaveClass(/\bfocused\b/);
+    await expect(grid).toHaveAttribute("aria-activedescendant", "grid-cell-2-2");
+    expect(errors).toEqual([]);
+  });
+
+  test("sorting from a header does not select a row", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "header focus pass runs once");
+    const errors = await boot(page);
+
+    await page.locator('.grid-head-cell[data-column="Name"]').click();
+    await expect(
+      page.locator('.grid-head-cell[data-column="Name"]'),
+    ).toHaveAttribute("aria-sort", "ascending");
+    await page.waitForTimeout(250);
+    await expect(page.locator('[data-testid="grid-row"][aria-selected="true"]')).toHaveCount(0);
+    await expect(page.getByTestId("inspector")).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+
+  test("a new sort order clears the stale active cell", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "sort reset pass runs once");
+    const errors = await boot(page);
+    const grid = page.getByTestId("grid-scroll");
+
+    await grid.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(grid).toHaveAttribute("aria-activedescendant", "grid-cell-2-0");
+    await page.locator('.grid-head-cell[data-column="Name"]').click();
+    await page.locator('.grid-head-cell[data-column="Name"]').click();
+    await expect(
+      page.locator('.grid-head-cell[data-column="Name"]'),
+    ).toHaveAttribute("aria-sort", "descending");
+    await expect(page.locator(".grid-cell.focused")).toHaveCount(0);
+    await expect(grid).not.toHaveAttribute("aria-activedescendant", /.+/);
+    expect(errors).toEqual([]);
+  });
+
+});

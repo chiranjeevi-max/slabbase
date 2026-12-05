@@ -116,6 +116,7 @@ export function DataGrid() {
 function useGridViewport(rowHeight: number) {
   const activeTable = useStore((state) => state.activeTable);
   const filterText = useStore((state) => state.filterText);
+  const sort = useStore((state) => state.sort);
   const rows = useStore((state) => state.rows);
   const selectRow = useStore((state) => state.selectRow);
   const inspectorOpen = useStore((state) => state.inspectorOpen);
@@ -149,12 +150,14 @@ function useGridViewport(rowHeight: number) {
       window.clearTimeout(selectTimer.current);
       selectTimer.current = null;
     }
+    // A table, filter, or sort change replaces the loaded rows, so a kept row
+    // index would point the active cell at a different record.
     setEditing(null);
     setActive(null);
     setScrollTop(0);
     setFilterDraft(filterText);
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [activeTable, filterText]);
+  }, [activeTable, filterText, sort]);
 
   useEffect(() => {
     // Focus can open the inspector immediately while the single-click timer is
@@ -250,6 +253,7 @@ function GridViewport({
   const selectedId = useStore((state) => state.selectedId);
   const totalRows = useStore((state) => state.totalRows);
   const updateCell = useStore((state) => state.updateCell);
+  const pointerFocus = useRef(false);
   const gridTemplate = useMemo(
     () =>
       `56px ${columns.map(() => `minmax(${MIN_COLUMN_WIDTH}px, 1fr)`).join(" ")}`.trim(),
@@ -332,7 +336,19 @@ function GridViewport({
       aria-activedescendant={activeCellId}
       aria-busy={loadingRows}
       tabIndex={0}
-      onFocus={() => {
+      onMouseDown={(event) => {
+        // Arm only when this press will move focus in; otherwise no focus
+        // event follows to disarm it.
+        pointerFocus.current = !event.currentTarget.contains(document.activeElement);
+      }}
+      onFocus={(event) => {
+        // Seed the active cell only for keyboard or programmatic focus on the
+        // grid itself. Focus also bubbles up from the sort buttons and the
+        // inline editor, and a pointer press (a row, the scrollbar) arrives
+        // here before the row's own active cell has rendered.
+        const fromPointer = pointerFocus.current;
+        pointerFocus.current = false;
+        if (fromPointer || event.target !== event.currentTarget) return;
         if (!active && rows.length > 0 && !useStore.getState().creating) {
           setActive({ row: 0, column: 0 });
           void selectRow(rows[0]!.id);
@@ -380,8 +396,18 @@ function GridViewport({
                   gridTemplateColumns: gridTemplate,
                   transform: `translateY(${index * rowHeight}px)`,
                 }}
-                onMouseDown={() => {
-                  setActive({ row: index, column: active?.column ?? 0 });
+                onMouseDown={(event) => {
+                  // aria-colindex 1 is the id cell, which is not navigable; a
+                  // press there keeps the current column.
+                  const colindex = Number(
+                    (event.target as Element)
+                      .closest("[aria-colindex]")
+                      ?.getAttribute("aria-colindex"),
+                  );
+                  setActive({
+                    row: index,
+                    column: colindex >= 2 ? colindex - 2 : (active?.column ?? 0),
+                  });
                   // Highlight immediately. The inspector still opens after the
                   // double-click window so a double-click can start a cell edit.
                   if (!useStore.getState().creating) {
