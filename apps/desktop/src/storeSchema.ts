@@ -95,9 +95,16 @@ export function schemaActions({
       undoState,
       activeTable,
       activeLayoutId,
+      // A draft or open record belongs to the table that just went away.
       ...(activeTable === state.activeTable
         ? {}
-        : { selectedId: null, bundle: null, bundleTable: null }),
+        : {
+            selectedId: null,
+            bundle: null,
+            bundleTable: null,
+            creating: false,
+            inspectorOpen: false,
+          }),
       ...(renamedSelection
         ? {
             rows: [],

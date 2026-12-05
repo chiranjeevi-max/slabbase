@@ -3115,4 +3115,55 @@ test.describe("view routing edge cases", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a schema error clears when another table is chosen", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "schema banner pass runs once");
+    const errors = await boot(page);
+    await selectSidebarItem(page, "Relations & Schema");
+    await page.locator(".schema-node").filter({ hasText: "Invoices" }).click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Delete column Tax Rate" }).click();
+    await expect(page.getByTestId("schema-error")).toBeVisible();
+
+    await page.locator(".schema-node").filter({ hasText: "Clients" }).click();
+    await expect(page.getByLabel("Table name")).toHaveValue("Clients");
+    await expect(page.getByTestId("schema-error")).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+
+  test("a record draft ends when an undo removes its table", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "draft reset pass runs once");
+    const errors = await boot(page);
+    const original = await activeTableName(page);
+
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      const ok = await useStore.getState().createTable({
+        name: "Scratch",
+        columns: [
+          { name: "Name", ty: { kind: "text" }, required: false, unique: false, default: null },
+        ],
+      });
+      if (!ok) throw new Error("fixture table was not created");
+    });
+    await page.getByTestId("sub-toolbar").getByRole("button", { name: "+ New Record" }).click();
+    const inspector = page.getByTestId("inspector");
+    await inspector.getByRole("textbox", { name: "Name", exact: true }).fill("carried over");
+
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      await useStore.getState().undo();
+    });
+    await expect(page.getByTestId("sidebar").locator(".source-row.active")).toContainText(
+      original,
+    );
+    await expect(inspector.getByRole("button", { name: "Create Record" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
 });

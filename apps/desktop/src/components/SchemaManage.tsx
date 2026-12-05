@@ -32,6 +32,7 @@ export function SchemaManage({ schema, activeTable, onTableSelected }: SchemaMan
   useEffect(() => {
     setTableName(activeTable);
     setRenames({});
+    setProblem(null);
     if (!activeTable) {
       setIndexes([]);
       return;
