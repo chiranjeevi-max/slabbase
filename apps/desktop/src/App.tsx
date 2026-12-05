@@ -348,7 +348,7 @@ function useWorkspaceShortcuts({
         event.preventDefault();
         state.setAppearanceOpen(true);
       } else if (meta && key === "n") {
-        if (editing || !state.info) return;
+        if (editing || !state.activeTable) return;
         event.preventDefault();
         state.beginCreate();
       } else if (meta && key === "p") {

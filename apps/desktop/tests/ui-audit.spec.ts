@@ -3014,3 +3014,67 @@ test.describe("grid edge cases", () => {
     expect(errors).toEqual([]);
   });
 });
+
+test.describe("view routing edge cases", () => {
+  async function activeTableName(page: Page): Promise<string> {
+    return page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      return useStore.getState().activeTable ?? "";
+    });
+  }
+
+  test("choosing the active table from Schema view returns to its grid", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "routing pass runs once");
+    const errors = await boot(page);
+    const table = await activeTableName(page);
+
+    await page.keyboard.press("Meta+3");
+    await expect(page.locator(".schema-view")).toBeVisible();
+    await selectSidebarItem(page, table);
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a palette record hit in the active table opens it from Schema view", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "routing pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+3");
+    await expect(page.locator(".schema-view")).toBeVisible();
+    await page.keyboard.press("Meta+k");
+    await page.getByLabel("Search records and commands").fill("Hiraya");
+    await page
+      .getByTestId("command-palette")
+      .getByRole("button", { name: /Hiraya Ceramics/ })
+      .click();
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await expect(
+      page.getByTestId("inspector").getByRole("heading", { name: "Hiraya Ceramics" }),
+    ).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("New Record from Schema view opens the draft beside the grid", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "routing pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+3");
+    await expect(page.locator(".schema-view")).toBeVisible();
+    await page.keyboard.press("Meta+n");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await expect(
+      page.getByTestId("inspector").getByRole("button", { name: "Create Record" }),
+    ).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+});

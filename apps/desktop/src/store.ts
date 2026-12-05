@@ -201,7 +201,12 @@ export const useStore = create<AppStore>((set, get) => {
 
     selectTable: async (table) => {
       const state = get();
-      if (state.activeTable === table) return;
+      if (state.activeTable === table) {
+        // Choosing the open table from Form or Schema view still means "show
+        // its records"; keep the grid state and only switch the view.
+        if (state.view !== "table") get().setView("table");
+        return;
+      }
       inspectorRequest.token += 1;
       set({
         activeTable: table,
