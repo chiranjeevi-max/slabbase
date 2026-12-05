@@ -101,6 +101,13 @@ export async function fixtureCall<T>(
     }
     case "page_rows": {
       const query = payload["query"] as PageQuery;
+      // Mirror storage: an unknown sort column is a query error, not a no-op.
+      const columns = state.schema.tables.find((table) => table.name === query.table)?.columns;
+      for (const spec of query.sort) {
+        if (spec.column !== "id" && !columns?.some((column) => column.name === spec.column)) {
+          fixtureError("SLAB_E_QUERY", `unknown sort column ${spec.column}`);
+        }
+      }
       const rows = sortRows(filterRows(state, query), query.sort);
       return pageOf(state, query.table, rows, query) as T;
     }

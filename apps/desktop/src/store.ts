@@ -1,4 +1,4 @@
-import { layoutFor, workspaceActions } from "./storeWorkspace";
+import { firstEditableColumn, layoutFor, workspaceActions } from "./storeWorkspace";
 import { schemaActions } from "./storeSchema";
 import { recordActions } from "./storeRecords";
 import { create } from "zustand";
@@ -203,7 +203,6 @@ export const useStore = create<AppStore>((set, get) => {
       const state = get();
       if (state.activeTable === table) return;
       inspectorRequest.token += 1;
-      const definition = state.schema?.tables.find((candidate) => candidate.name === table);
       set({
         activeTable: table,
         activeLayoutId: layoutFor(state.schema, table)?.id ?? null,
@@ -221,7 +220,7 @@ export const useStore = create<AppStore>((set, get) => {
         filters: [],
         filterText: "",
         indexHint: null,
-        filterColumn: definition?.columns[0]?.name ?? "id",
+        filterColumn: firstEditableColumn(state.schema, table),
         view: "table",
         inspectorOpen: false,
         historyOpen: false,

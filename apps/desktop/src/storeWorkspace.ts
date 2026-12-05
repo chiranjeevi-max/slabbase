@@ -2,6 +2,7 @@ import type { StoreApi } from "zustand";
 import { api } from "./api";
 import type { Layout, Schema } from "./bindings";
 import type { AppStore } from "./storeTypes";
+import { isComputedColumn } from "./types";
 
 export function firstTable(schema: Schema | null): string | null {
   return schema?.tables[0]?.name ?? null;
@@ -12,9 +13,10 @@ export function layoutFor(schema: Schema | null, table: string | null): Layout |
   return schema.layouts.find((layout) => layout.table === table) ?? null;
 }
 
-function firstEditableColumn(schema: Schema | null, table: string | null): string {
+// Computed columns cannot be filtered, so they never seed the filter picker.
+export function firstEditableColumn(schema: Schema | null, table: string | null): string {
   const definition = schema?.tables.find((candidate) => candidate.name === table);
-  return definition?.columns[0]?.name ?? "id";
+  return definition?.columns.find((column) => !isComputedColumn(column))?.name ?? "id";
 }
 
 export function workspaceActions({

@@ -1,7 +1,46 @@
 import type { StoreApi } from "zustand";
 import { api } from "./api";
-import { firstTable, layoutFor } from "./storeWorkspace";
+import type { Schema } from "./bindings";
+import { firstEditableColumn, firstTable, layoutFor } from "./storeWorkspace";
 import type { AppStore } from "./storeTypes";
+import { isComputedColumn } from "./types";
+
+// The page query must only name columns the active table still has: storage
+// rejects an unknown sort or filter column, and Retry would replay the same
+// query forever. A schema change that moves to another table starts clean; a
+// rename of the active table keeps its view.
+function gridQueryFor(
+  schema: Schema,
+  activeTable: string | null,
+  state: Pick<AppStore, "activeTable" | "sort" | "filters" | "filterColumn" | "filterText">,
+  renamedSelection: boolean,
+): Pick<AppStore, "sort" | "filters" | "filterColumn" | "filterText"> {
+  if (activeTable !== state.activeTable && !renamedSelection) {
+    return {
+      sort: [],
+      filters: [],
+      filterText: "",
+      filterColumn: firstEditableColumn(schema, activeTable),
+    };
+  }
+  const columns = schema.tables.find((table) => table.name === activeTable)?.columns ?? [];
+  const sortable = (name: string) =>
+    name === "id" || columns.some((column) => column.name === name);
+  const filterable = (name: string) =>
+    name === "id" ||
+    columns.some((column) => column.name === name && !isComputedColumn(column));
+  const filters = state.filters.filter((filter) => filterable(filter.column));
+  return {
+    sort: state.sort.filter((spec) => sortable(spec.column)),
+    filters,
+    // Clear the text with its filter so the box never shows a query the grid
+    // is not applying.
+    filterText: filters.length === state.filters.length ? state.filterText : "",
+    filterColumn: filterable(state.filterColumn)
+      ? state.filterColumn
+      : firstEditableColumn(schema, activeTable),
+  };
+}
 
 export function schemaActions({
   set,
@@ -50,6 +89,7 @@ export function schemaActions({
     const activeLayoutId = selectedLayoutId
       ?? (editingWithoutLayout ? null : layoutFor(schema, activeTable)?.id ?? null);
     set({
+      ...gridQueryFor(schema, activeTable, state, Boolean(renamedSelection)),
       schema,
       info: info ?? state.info,
       undoState,

@@ -2957,4 +2957,60 @@ test.describe("grid edge cases", () => {
     expect(errors).toEqual([]);
   });
 
+  test("dropping the sorted and filtered column keeps the grid readable", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "schema reconcile pass runs once");
+    const errors = await boot(page, { fixture: "stress" });
+    const select = page.getByLabel("Filter column");
+    const filter = page.locator(".table-filter input");
+
+    await page.locator('.grid-head-cell[data-column="Column 03"]').click();
+    await select.selectOption("Column 02");
+    await filter.fill("x");
+    await expect(page.getByTestId("status-bar")).toContainText("match");
+
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      await useStore.getState().dropColumn("Wide", "Column 03");
+      await useStore.getState().dropColumn("Wide", "Column 02");
+    });
+
+    await expect(page.locator('.grid-head-cell[data-column="Column 02"]')).toHaveCount(0);
+    await expect(page.locator(".grid-error-bar, .grid-error-state")).toHaveCount(0);
+    await expect(page.getByTestId("grid-row").first()).toBeVisible();
+    await expect(filter).toHaveValue("");
+    await expect(select).toHaveValue("Column 01");
+    expect(errors).toEqual([]);
+  });
+
+  test("the filter column skips a leading computed column", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filter column pass runs once");
+    const errors = await boot(page, { fixture: "stress" });
+
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      const ok = await useStore.getState().createTable({
+        name: "Derived",
+        columns: [
+          { name: "Twice", ty: { kind: "formula", expression: "2 * 2" }, required: false, unique: false, default: null },
+          { name: "Label", ty: { kind: "text" }, required: false, unique: false, default: null },
+        ],
+      });
+      if (!ok) throw new Error("fixture table was not created");
+    });
+
+    await expect(page.getByLabel("Filter column")).toHaveValue("Label");
+    await expect(page.locator(".table-filter input")).toHaveAttribute(
+      "placeholder",
+      "Search Label…",
+    );
+    expect(errors).toEqual([]);
+  });
 });
