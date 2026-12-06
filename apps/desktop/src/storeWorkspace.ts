@@ -19,6 +19,19 @@ export function firstEditableColumn(schema: Schema | null, table: string | null)
   return definition?.columns.find((column) => !isComputedColumn(column))?.name ?? "id";
 }
 
+const RECENT_KEY = "slabbase.recent";
+
+// Record the path only once storage has accepted it.
+function rememberRecent(path: string): void {
+  window.localStorage.setItem(RECENT_KEY, path);
+}
+
+function forgetRecent(path: string): void {
+  if (window.localStorage.getItem(RECENT_KEY) === path) {
+    window.localStorage.removeItem(RECENT_KEY);
+  }
+}
+
 // Overlays and check results describe one workspace. Opening or closing a
 // workspace must not leave the previous one's drawer or integrity verdict up.
 const WORKSPACE_SCOPED_RESET = {
@@ -112,12 +125,18 @@ export function workspaceActions({
       set({ busy: true });
       try {
         await api.openWorkspace(path);
+        rememberRecent(path);
         set({ busy: false, view: "table", sort: [], filters: [], filterText: "", inspectorOpen: false });
         await get().initialize();
         notify("success", "Workspace opened");
+        return true;
       } catch (error) {
+        // A recent workspace that was moved or deleted would otherwise stay
+        // on the launcher as a button that always fails.
+        forgetRecent(path);
         set({ busy: false });
         notifyError(error);
+        return false;
       }
     },
 
@@ -127,12 +146,15 @@ export function workspaceActions({
       set({ busy: true });
       try {
         await api.createWorkspace(path, name);
+        rememberRecent(path);
         set({ busy: false, view: "table", sort: [], filters: [], filterText: "", inspectorOpen: false });
         await get().initialize();
         notify("success", "Workspace created");
+        return true;
       } catch (error) {
         set({ busy: false });
         notifyError(error);
+        return false;
       }
     },
 

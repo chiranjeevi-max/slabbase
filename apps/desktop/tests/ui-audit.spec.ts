@@ -3194,3 +3194,42 @@ test.describe("view routing edge cases", () => {
     expect(errors).toEqual([]);
   });
 });
+
+test.describe("recent workspace", () => {
+  test("only a workspace that opened becomes the recent one", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "recent path pass runs once");
+    const errors = await boot(page);
+
+    const recent = await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const results: (string | null)[] = [];
+      window.localStorage.removeItem("slabbase.recent");
+
+      await useStore.getState().openWorkspace("/Users/test/Studio.slab");
+      results.push(window.localStorage.getItem("slabbase.recent"));
+
+      const original = api.openWorkspace;
+      const fail = async () => {
+        throw new SlabError("SLAB_E_IO", "workspace could not be opened");
+      };
+      Reflect.set(api, "openWorkspace", fail);
+      await useStore.getState().openWorkspace("/Users/test/Broken.txt");
+      results.push(window.localStorage.getItem("slabbase.recent"));
+
+      // A recent workspace that no longer opens is forgotten.
+      await useStore.getState().openWorkspace("/Users/test/Studio.slab");
+      results.push(window.localStorage.getItem("slabbase.recent"));
+      Reflect.set(api, "openWorkspace", original);
+      return results;
+    });
+
+    expect(recent).toEqual(["/Users/test/Studio.slab", "/Users/test/Studio.slab", null]);
+    expect(errors).toEqual([]);
+  });
+});

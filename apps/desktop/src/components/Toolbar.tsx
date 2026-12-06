@@ -44,7 +44,6 @@ export function Toolbar({
       filters: [{ name: "SlabBase workspace", extensions: ["slab"] }],
     });
     if (typeof path !== "string") return;
-    window.localStorage.setItem("slabbase.recent", path);
     await useStore.getState().openWorkspace(path);
   };
 

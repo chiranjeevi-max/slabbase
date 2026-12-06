@@ -451,8 +451,6 @@ function Launcher() {
       filters: [{ name: "SlabBase workspace", extensions: ["slab"] }],
     });
     if (typeof path !== "string") return;
-    window.localStorage.setItem("slabbase.recent", path);
-    setRecent(path);
     await openWorkspace(path);
   };
 
@@ -463,8 +461,6 @@ function Launcher() {
     });
     if (!path) return;
     const name = basename(path).replace(/\.slab$/i, "") || "Untitled";
-    window.localStorage.setItem("slabbase.recent", path);
-    setRecent(path);
     await createWorkspace(path, name);
   };
 
@@ -474,10 +470,9 @@ function Launcher() {
       filters: [{ name: "SlabBase workspace", extensions: ["slab"] }],
     });
     if (!path) return;
-    window.localStorage.setItem("slabbase.recent", path);
-    setRecent(path);
-    await createWorkspace(path, "Design Studio");
-    await useStore.getState().loadSample();
+    if (await createWorkspace(path, "Design Studio")) {
+      await useStore.getState().loadSample();
+    }
   };
 
   return (
@@ -509,7 +504,11 @@ function Launcher() {
           <button
             type="button"
             className="recent-button"
-            onClick={() => void openWorkspace(recent)}
+            onClick={() => {
+              void openWorkspace(recent).then((opened) => {
+                if (!opened) setRecent(null);
+              });
+            }}
             title={recent}
           >
             <Icon name="history" size={13} strokeWidth={1.5} />

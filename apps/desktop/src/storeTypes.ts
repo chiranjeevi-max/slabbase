@@ -87,8 +87,8 @@ export interface AppStore {
   integrityCheckedAt: number | null;
 
   initialize: () => Promise<void>;
-  openWorkspace: (path: string) => Promise<void>;
-  createWorkspace: (path: string, name: string) => Promise<void>;
+  openWorkspace: (path: string) => Promise<boolean>;
+  createWorkspace: (path: string, name: string) => Promise<boolean>;
   loadSample: () => Promise<void>;
   closeWorkspace: () => Promise<void>;
 
