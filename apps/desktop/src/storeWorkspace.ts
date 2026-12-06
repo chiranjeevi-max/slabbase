@@ -19,6 +19,20 @@ export function firstEditableColumn(schema: Schema | null, table: string | null)
   return definition?.columns.find((column) => !isComputedColumn(column))?.name ?? "id";
 }
 
+// Overlays and check results describe one workspace. Opening or closing a
+// workspace must not leave the previous one's drawer or integrity verdict up.
+const WORKSPACE_SCOPED_RESET = {
+  paletteOpen: false,
+  schemaOpen: false,
+  importOpen: false,
+  printOpen: false,
+  auditOpen: false,
+  audit: [],
+  integrity: "ok",
+  integrityReport: null,
+  integrityCheckedAt: null,
+} satisfies Partial<AppStore>;
+
 export function workspaceActions({
   set,
   get,
@@ -51,6 +65,7 @@ export function workspaceActions({
       invalidatePage();
       inspectorRequest.token += 1;
       set({
+        ...WORKSPACE_SCOPED_RESET,
         booting: true,
         bundle: null,
         bundleTable: null,
@@ -142,6 +157,7 @@ export function workspaceActions({
       try {
         await api.closeWorkspace();
         set({
+          ...WORKSPACE_SCOPED_RESET,
           info: null,
           schema: null,
           rows: [],

@@ -3166,4 +3166,31 @@ test.describe("view routing edge cases", () => {
     expect(errors).toEqual([]);
   });
 
+  test("closing the workspace dismisses its overlays and integrity result", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "workspace reset pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+4");
+    await expect(page.getByTestId("audit-drawer")).toBeVisible();
+    const state = await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      useStore.setState({ integrity: "error", integrityCheckedAt: Date.now() });
+      await useStore.getState().closeWorkspace();
+      const after = useStore.getState();
+      return {
+        auditOpen: after.auditOpen,
+        audit: after.audit.length,
+        integrity: after.integrity,
+        checkedAt: after.integrityCheckedAt,
+      };
+    });
+    expect(state).toEqual({ auditOpen: false, audit: 0, integrity: "ok", checkedAt: null });
+    await expect(page.getByTestId("audit-drawer")).toBeHidden();
+    expect(errors).toEqual([]);
+  });
 });
