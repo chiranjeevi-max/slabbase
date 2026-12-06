@@ -143,6 +143,7 @@ export const useStore = create<AppStore>((set, get) => {
     resolvedTheme: resolveTheme(initialAppearance.theme),
     appearanceOpen: false,
     formStatus: null,
+    formDrafts: {},
     toast: null,
 
     activeTable: null,

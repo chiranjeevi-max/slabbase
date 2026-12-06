@@ -53,7 +53,7 @@ function StudioEditor({
 }) {
   const {
     schema, inspectorOpen, update, selectedId, setSelectedId, startForm, save, saving,
-    dirty, setDragItem, relations, portalRelation, setPortalRelation,
+    dirty, setDragItem, relations, portalRelation, setPortalRelation, chooseLayout,
   } = state;
   const selected = layout.items.find((item) => item.id === selectedId) ?? null;
 
@@ -95,7 +95,7 @@ function StudioEditor({
             className="select toolbar-select"
             value={layout.id}
             aria-label="Form layout"
-            onChange={(event) => useStore.getState().selectLayout(event.target.value)}
+            onChange={(event) => chooseLayout(event.target.value)}
           >
             {schema?.layouts
               .filter((candidate) => candidate.table === table.name)
@@ -213,10 +213,55 @@ function useStudioState() {
     setSnap(null);
   };
 
+  // The draft also lives in the store so leaving Form view, switching tables,
+  // or dropping below the compact width does not lose it with this component.
+  const storeDraft = (draftKey: string, draft: Layout | null) => {
+    useStore.setState((state) => {
+      const formDrafts = { ...state.formDrafts };
+      if (draft) formDrafts[draftKey] = draft;
+      else delete formDrafts[draftKey];
+      return { formDrafts };
+    });
+  };
+
   const update = (next: Layout) => {
     dirtyRef.current = true;
     setDirty(true);
     setLayout(next);
+    storeDraft(key, next);
+  };
+
+  const loadSaved = (existing: Layout | null, updatedAt: number) => {
+    setLayout(existing);
+    setSelectedId(null);
+    setCurrentDragItem(null);
+    setSnap(null);
+    setGuide(null);
+    setPortalRelation(relations[0]?.name ?? "");
+    loadedLayout.current = { key, updatedAt };
+    dirtyRef.current = false;
+    setDirty(false);
+    pendingSave.current = null;
+  };
+
+  const chooseLayout = (id: string) => {
+    // A new form for a table that already has one keeps the saved layout's
+    // id as the active one, so picking it changes nothing in the store.
+    // Treat that pick as "go back to the saved form" and discard the draft.
+    if (id !== activeLayoutId || layoutRef.current?.id !== "") {
+      useStore.getState().selectLayout(id);
+      return;
+    }
+    void confirmDestructive(
+      "Discard the unsaved form and return to the saved one?",
+      "Discard Changes",
+      "Discard",
+    ).then((ok) => {
+      if (!ok) return;
+      storeDraft(key, null);
+      const existing = schema?.layouts.find((candidate) => candidate.id === id) ?? null;
+      loadSaved(existing, existing?.updated_at ?? -1);
+    });
   };
 
   const startForm = () => {
@@ -256,10 +301,14 @@ function useStudioState() {
     if (!saved || !draft) return;
 
     const editedSinceSave = draft !== snapshot;
+    const savedKey = `${saved.table}|${saved.id}`;
+    const next = editedSinceSave ? { ...draft, id: saved.id, updated_at: saved.updated_at } : saved;
     dirtyRef.current = editedSinceSave;
     setDirty(editedSinceSave);
-    loadedLayout.current = { key: `${saved.table}|${saved.id}`, updatedAt: saved.updated_at };
-    setLayout(editedSinceSave ? { ...draft, id: saved.id, updated_at: saved.updated_at } : saved);
+    loadedLayout.current = { key: savedKey, updatedAt: saved.updated_at };
+    setLayout(next);
+    storeDraft(key, null);
+    if (editedSinceSave) storeDraft(savedKey, next);
     if (current.activeLayoutId !== saved.id) useStore.setState({ activeLayoutId: saved.id });
   };
 
@@ -284,16 +333,13 @@ function useStudioState() {
       );
       return;
     }
-    setLayout(existing ?? null);
-    setSelectedId(null);
-    setCurrentDragItem(null);
-    setSnap(null);
-    setGuide(null);
-    setPortalRelation(relations[0]?.name ?? "");
-    loadedLayout.current = { key, updatedAt };
-    dirtyRef.current = false;
-    setDirty(false);
-    pendingSave.current = null;
+    loadSaved(existing ?? null, updatedAt);
+    const draft = useStore.getState().formDrafts[key];
+    if (draft) {
+      setLayout(draft);
+      dirtyRef.current = true;
+      setDirty(true);
+    }
   }, [schema, activeTable, activeLayoutId, key, relations, setLayout]);
 
   useEffect(() => () => {
@@ -312,7 +358,7 @@ function useStudioState() {
   return {
     schema, inspectorOpen, layout, update, startForm, selectedId, setSelectedId,
     snap, setSnap, dragItem, setDragItem, save, saving, dirty, guide, setGuide,
-    table, relations, portalRelation, setPortalRelation,
+    table, relations, portalRelation, setPortalRelation, chooseLayout,
   };
 }
 

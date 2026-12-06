@@ -3195,6 +3195,91 @@ test.describe("view routing edge cases", () => {
   });
 });
 
+test.describe("form draft persistence", () => {
+  test("an unsaved form survives leaving Form view", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form draft pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    await name.fill("Kept client form");
+
+    await page.keyboard.press("Meta+1");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(name).toHaveValue("Kept client form");
+    await expect(page.locator(".studio-dirty")).toHaveText("Unsaved");
+
+    await selectTable(page, "Invoices");
+    await page.getByRole("tab", { name: "Form" }).click();
+    await selectTable(page, "Clients");
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(name).toHaveValue("Kept client form");
+    expect(errors).toEqual([]);
+  });
+
+  test("an unsaved form survives the compact-window notice", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form draft pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    await name.fill("Resized client form");
+
+    await page.setViewportSize({ width: 700, height: 840 });
+    await expect(name).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(name).toHaveValue("Resized client form");
+    expect(errors).toEqual([]);
+  });
+
+  test("a saved form clears its draft", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form draft pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    await name.fill("Saved client form");
+    await page.getByRole("button", { name: "Save Form", exact: true }).click();
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+
+    await page.keyboard.press("Meta+1");
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(name).toHaveValue("Saved client form");
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("choosing the saved layout over a new form asks, then restores it", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form draft pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const original = await name.inputValue();
+    const savedId = await picker.inputValue();
+
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await name.fill("Throwaway form");
+    await expect(picker).toHaveValue("");
+
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await picker.selectOption(savedId);
+    await expect(name).toHaveValue("Throwaway form");
+    await expect(picker).toHaveValue("");
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await picker.selectOption(savedId);
+    await expect(name).toHaveValue(original);
+    await expect(picker).toHaveValue(savedId);
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("recent workspace", () => {
   test("only a workspace that opened becomes the recent one", async ({ page }) => {
     const width = page.viewportSize()?.width ?? 0;

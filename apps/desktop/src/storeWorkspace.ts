@@ -44,6 +44,7 @@ const WORKSPACE_SCOPED_RESET = {
   integrity: "ok",
   integrityReport: null,
   integrityCheckedAt: null,
+  formDrafts: {},
 } satisfies Partial<AppStore>;
 
 export function workspaceActions({

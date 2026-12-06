@@ -44,6 +44,8 @@ export interface AppStore {
   resolvedTheme: ResolvedTheme;
   appearanceOpen: boolean;
   formStatus: FormStatus | null;
+  /** Unsaved Form Studio layouts keyed by `table|layoutId`. */
+  formDrafts: Record<string, Layout>;
   toast: Toast | null;
 
   activeTable: string | null;
