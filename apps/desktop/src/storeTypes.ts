@@ -82,6 +82,8 @@ export interface AppStore {
   printOpen: boolean;
   auditOpen: boolean;
   audit: AuditEntry[];
+  /** The last audit page was full, so older entries may exist. */
+  auditHasMore: boolean;
   saveTick: number;
   historyTick: number;
   integrity: string;
@@ -157,6 +159,7 @@ export interface AppStore {
   saveLayout: (layout: Layout) => Promise<Layout | null>;
 
   openAudit: () => Promise<void>;
+  loadOlderAudit: () => Promise<void>;
   closeAudit: () => void;
   backup: (path: string) => Promise<boolean>;
   checkIntegrity: () => Promise<void>;

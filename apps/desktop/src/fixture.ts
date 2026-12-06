@@ -149,8 +149,11 @@ export async function fixtureCall<T>(
       const limit = Number(payload["limit"] ?? 20);
       return searchRows(state, term, limit) as T;
     }
-    case "audit_entries":
-      return state.audit as T;
+    case "audit_entries": {
+      const limit = Number(payload["limit"] ?? 100);
+      const offset = Number(payload["offset"] ?? 0);
+      return state.audit.slice(offset, offset + limit) as T;
+    }
     case "record_history": {
       const table = String(payload["table"]);
       const rowId = Number(payload["row_id"]);

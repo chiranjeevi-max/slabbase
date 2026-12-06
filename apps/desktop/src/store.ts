@@ -180,6 +180,7 @@ export const useStore = create<AppStore>((set, get) => {
     printOpen: false,
     auditOpen: false,
     audit: [],
+    auditHasMore: false,
     saveTick: 0,
     historyTick: 0,
     integrity: "ok",

@@ -4531,6 +4531,12 @@ kbd {
   font-size: var(--text-2xs);
 }
 
+.audit-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px 13px;
+}
+
 .drawer-footer {
   flex: 0 0 auto;
   padding: 8px 13px;

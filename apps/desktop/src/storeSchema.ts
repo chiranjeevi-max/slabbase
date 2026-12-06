@@ -132,6 +132,7 @@ export function schemaActions({
         const undoState = await api.undo();
         set((current) => ({ undoState, historyTick: current.historyTick + 1 }));
         await refreshWorkspaceData();
+        if (get().auditOpen) await get().openAudit();
         notify("info", undoState.redo_label ? `Undid change` : "Undone");
       } catch (error) {
         notifyError(error);
@@ -143,6 +144,7 @@ export function schemaActions({
         const undoState = await api.redo();
         set((current) => ({ undoState, historyTick: current.historyTick + 1 }));
         await refreshWorkspaceData();
+        if (get().auditOpen) await get().openAudit();
         notify("info", "Redone");
       } catch (error) {
         notifyError(error);

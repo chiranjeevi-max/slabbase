@@ -3280,6 +3280,64 @@ test.describe("form draft persistence", () => {
   });
 });
 
+test.describe("audit log paging", () => {
+  test("undo inside the audit log reloads its entries", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "audit refresh pass runs once");
+    const errors = await boot(page);
+    await createNamedRecord(page, "Audit refresh probe");
+    await page.keyboard.press("Meta+4");
+    const drawer = page.getByTestId("audit-drawer");
+    await expect(drawer).toBeVisible();
+    await page.evaluate(async () => {
+      const { api } = (await import("/src/api.ts")) as typeof import("../src/api");
+      const original = api.auditEntries;
+      Reflect.set(api, "auditEntries", async (limit?: number, offset?: number) => {
+        const entries = await original(limit, offset);
+        return entries.map((entry, index) =>
+          index === 0 ? { ...entry, summary: "Reloaded after undo" } : entry,
+        );
+      });
+    });
+
+    await drawer.getByRole("button", { name: "Undo" }).click();
+    await expect(drawer.getByText("Reloaded after undo")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("older audit entries load on request", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "audit paging pass runs once");
+    const errors = await boot(page);
+    await page.evaluate(async () => {
+      const { api } = (await import("/src/api.ts")) as typeof import("../src/api");
+      const original = api.auditEntries;
+      Reflect.set(api, "auditEntries", async (limit = 100, offset = 0) => {
+        const [template] = await original(1, 0);
+        if (!template) throw new Error("fixture has no audit entries");
+        const total = 130;
+        const count = Math.max(0, Math.min(limit, total - offset));
+        return Array.from({ length: count }, (_, index) => ({
+          ...template,
+          id: total - offset - index,
+          summary: `Entry ${total - offset - index}`,
+        }));
+      });
+    });
+
+    await page.keyboard.press("Meta+4");
+    const drawer = page.getByTestId("audit-drawer");
+    await expect(drawer.locator(".audit-entry")).toHaveCount(100);
+    await expect(page.getByTestId("status-bar")).toContainText("100+ audit entries");
+    await drawer.getByRole("button", { name: "Show Older Entries" }).click();
+    await expect(drawer.locator(".audit-entry")).toHaveCount(130);
+    await expect(drawer.getByText("Entry 1", { exact: true })).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Show Older Entries" })).toHaveCount(0);
+    await expect(page.getByTestId("status-bar")).toContainText("130 audit entries");
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("recent workspace", () => {
   test("only a workspace that opened becomes the recent one", async ({ page }) => {
     const width = page.viewportSize()?.width ?? 0;

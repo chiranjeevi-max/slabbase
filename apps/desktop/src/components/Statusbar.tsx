@@ -144,6 +144,7 @@ function WorkspaceStatus() {
   const formStatus = useStore((state) => state.formStatus);
   const auditOpen = useStore((state) => state.auditOpen);
   const audit = useStore((state) => state.audit);
+  const auditHasMore = useStore((state) => state.auditHasMore);
   const rows = useStore((state) => state.rows);
   const totalRows = useStore((state) => state.totalRows);
   const hasMore = useStore((state) => state.hasMore);
@@ -172,7 +173,10 @@ function WorkspaceStatus() {
       {!info ? (
         <span>Empty workspace</span>
       ) : auditOpen ? (
-        <span>{audit.length.toLocaleString()} audit entries</span>
+        <span>
+          {audit.length.toLocaleString()}
+          {auditHasMore ? "+" : ""} audit entries
+        </span>
       ) : view === "form" ? (
         <>
           <span className="status-table">{formName}</span>

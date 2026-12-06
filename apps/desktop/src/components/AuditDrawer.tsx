@@ -8,6 +8,8 @@ import { Icon } from "./Icons";
 export function AuditDrawer() {
   const open = useStore((state) => state.auditOpen);
   const audit = useStore((state) => state.audit);
+  const hasMore = useStore((state) => state.auditHasMore);
+  const loadOlder = useStore((state) => state.loadOlderAudit);
   const undoState = useStore((state) => state.undoState);
   const close = useStore((state) => state.closeAudit);
   const drawerRef = useRef<HTMLElement>(null);
@@ -83,6 +85,13 @@ export function AuditDrawer() {
               </div>
             </div>
           ))}
+          {hasMore && (
+            <div className="audit-more">
+              <button type="button" className="button compact" onClick={() => void loadOlder()}>
+                Show Older Entries
+              </button>
+            </div>
+          )}
         </div>
         <footer className="drawer-footer">
           <span>Every change is recorded and can be undone.</span>

@@ -32,6 +32,9 @@ function forgetRecent(path: string): void {
   }
 }
 
+// Storage returns the log newest first, one page per call.
+const AUDIT_PAGE = 100;
+
 // Overlays and check results describe one workspace. Opening or closing a
 // workspace must not leave the previous one's drawer or integrity verdict up.
 const WORKSPACE_SCOPED_RESET = {
@@ -41,6 +44,7 @@ const WORKSPACE_SCOPED_RESET = {
   printOpen: false,
   auditOpen: false,
   audit: [],
+  auditHasMore: false,
   integrity: "ok",
   integrityReport: null,
   integrityCheckedAt: null,
@@ -70,6 +74,7 @@ export function workspaceActions({
   | "loadSample"
   | "closeWorkspace"
   | "openAudit"
+  | "loadOlderAudit"
   | "closeAudit"
   | "backup"
   | "checkIntegrity"
@@ -201,8 +206,24 @@ export function workspaceActions({
 
     openAudit: async () => {
       try {
-        const audit = await api.auditEntries(100, 0);
-        set({ audit, auditOpen: true });
+        const audit = await api.auditEntries(AUDIT_PAGE, 0);
+        set({ audit, auditHasMore: audit.length === AUDIT_PAGE, auditOpen: true });
+      } catch (error) {
+        notifyError(error);
+      }
+    },
+
+    loadOlderAudit: async () => {
+      const loaded = get().audit;
+      try {
+        const page = await api.auditEntries(AUDIT_PAGE, loaded.length);
+        // An undo can reload the first page while this request is in flight.
+        if (get().audit !== loaded) return;
+        const seen = new Set(loaded.map((entry) => entry.id));
+        set({
+          audit: [...loaded, ...page.filter((entry) => !seen.has(entry.id))],
+          auditHasMore: page.length === AUDIT_PAGE,
+        });
       } catch (error) {
         notifyError(error);
       }
