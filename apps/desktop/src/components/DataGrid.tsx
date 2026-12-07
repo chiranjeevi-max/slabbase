@@ -162,17 +162,19 @@ function useGridViewport(rowHeight: number) {
   }, [activeTable, filterText, sort]);
 
   // An undo or refresh can remove the active record while the grid keeps
-  // focus, and no focus event follows. Move the cell to the first row so
-  // the keyboard keeps working; without focus, the next focus seeds it.
+  // focus, and no focus event follows. Move the cell to the first fully
+  // visible row so the keyboard keeps working and its editor can render;
+  // without focus, the next focus seeds it.
   useEffect(() => {
     setActive((current) => {
       if (!current || rows.some((record) => record.id === current.id)) return current;
-      const first = rows[0];
-      return first && scrollRef.current?.contains(document.activeElement)
-        ? { ...current, id: first.id }
-        : null;
+      const element = scrollRef.current;
+      if (!element?.contains(document.activeElement)) return null;
+      const index = Math.min(rows.length - 1, Math.ceil(element.scrollTop / rowHeight));
+      const replacement = rows[index];
+      return replacement ? { ...current, id: replacement.id } : null;
     });
-  }, [rows]);
+  }, [rows, rowHeight]);
 
   // Only an applied filter replaces the box's text. A sort must not wipe a
   // query the user is still typing.

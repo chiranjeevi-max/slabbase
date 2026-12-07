@@ -4059,6 +4059,32 @@ test.describe("refresh and save ordering", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a scrolled grid replaces a removed active record with a visible row", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active record pass runs once");
+    const errors = await boot(page, { fixture: "bulk" });
+    const grid = page.getByTestId("grid-scroll");
+    await grid.evaluate((element) => {
+      element.scrollTop = 60 * 40;
+    });
+    await settle(page);
+    const cell = grid.locator('[role="gridcell"][aria-colindex="2"]').nth(10);
+    await cell.click();
+    await expect(grid).toBeFocused();
+    const id = Number((await cell.getAttribute("id"))?.split("-")[2]);
+    await page.evaluate(async (target) => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import("../src/store");
+      await useStore.getState().deleteRecord(target);
+    }, id);
+    await expect(grid.locator(`#grid-cell-${id}-0`)).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(grid.locator('[role="gridcell"] input')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test("a new filter shows no count until its own page lands", async ({ page }) => {
     const width = page.viewportSize()?.width ?? 0;
     test.skip(width !== 1440, "filtered total pass runs once");
