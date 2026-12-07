@@ -76,17 +76,6 @@ fn raw_scalar(path: &Path, sql: &str) -> i64 {
         .expect("raw scalar")
 }
 
-fn stored_text(path: &Path, table: &str, column: &str) -> String {
-    let connection = Connection::open(path).expect("raw open");
-    connection
-        .query_row(
-            &format!("SELECT \"{column}\" FROM \"{table}\" ORDER BY id LIMIT 1"),
-            [],
-            |row| row.get(0),
-        )
-        .expect("raw text")
-}
-
 /// A rebuild of a parent table must never fire `ON DELETE CASCADE` against its
 /// children. `DROP TABLE` performs an implicit `DELETE` when foreign keys are
 /// enabled, so the rebuild path has to suspend enforcement first.
@@ -633,46 +622,6 @@ fn snapshots_reject_unsafe_targets_without_clobbering() {
     assert!(!long_name.exists());
 }
 
-/// A caller that abandons an import must not wedge the single writer forever.
-/// The next ordinary write has to roll the stale transaction back and leave the
-/// workspace usable.
-#[test]
-fn abandoned_import_is_rolled_back_before_the_next_write() {
-    let directory = tempfile::TempDir::new().expect("tempdir");
-    let path = directory.path().join("import-abort.slab");
-    let mut workspace =
-        Workspace::create(&path, "Import", Box::new(TestClock::new())).expect("create");
-    workspace
-        .create_table(&TableDraft {
-            name: "Notes".into(),
-            columns: vec![text("Body")],
-        })
-        .expect("table");
-
-    workspace.begin_import().expect("begin import");
-    let ids = workspace
-        .insert_import_rows("Notes", &[row(&[("Body", Value::from("uncommitted"))])])
-        .expect("import row");
-    assert_eq!(ids.len(), 1);
-
-    let error = workspace
-        .insert_row("Notes", &row(&[("Body", Value::from("during import"))]))
-        .expect_err("a normal write during an import must be rejected");
-    assert_eq!(
-        error.code_str(),
-        "SLAB_E_COMMAND",
-        "unexpected error while recovering an abandoned import: {error}"
-    );
-
-    let recovered = workspace
-        .insert_row("Notes", &row(&[("Body", Value::from("after abort"))]))
-        .expect("writer recovered after the abandoned import");
-    assert_eq!(recovered.get("Body"), Some(&Value::from("after abort")));
-    let summaries = workspace.table_summaries().expect("summaries");
-    assert_eq!(summaries[0].row_count, 1);
-    assert_eq!(stored_text(&path, "Notes", "Body"), "after abort");
-}
-
 /// SQL export must preserve text bytes exactly, including an embedded NUL. A
 /// raw NUL terminates the SQLite parser's statement and silently destroys the
 /// whole transactional restore.
@@ -1053,33 +1002,6 @@ fn retiring_one_query_keeps_other_registrations_cancellable() {
     worker.join().expect("join");
     let error = StorageError::from(result.expect_err("the second query must be interrupted"));
     assert!(matches!(error, StorageError::Cancelled));
-}
-
-/// An abandoned import must roll back cleanly when the workspace is closed, and
-/// closing must still produce one self-contained file.
-#[test]
-fn closing_with_an_abandoned_import_rolls_it_back() {
-    let directory = tempfile::TempDir::new().expect("tempdir");
-    let path = directory.path().join("close-import.slab");
-    let mut workspace =
-        Workspace::create(&path, "Close", Box::new(TestClock::new())).expect("create");
-    workspace
-        .create_table(&TableDraft {
-            name: "Notes".into(),
-            columns: vec![text("Body")],
-        })
-        .expect("table");
-    workspace.begin_import().expect("begin");
-    workspace
-        .insert_import_rows("Notes", &[row(&[("Body", Value::from("uncommitted"))])])
-        .expect("row");
-    workspace.close().expect("close with an open import");
-
-    assert!(!path.with_extension("slab-wal").exists());
-    assert!(!path.with_extension("slab-shm").exists());
-    assert_eq!(raw_count(&path, "Notes"), 0);
-    let reopened = Workspace::open(&path, Box::new(TestClock::new())).expect("reopen");
-    assert!(reopened.integrity_check().expect("integrity").audit_chain);
 }
 
 /// A unique index added after table creation is part of the schema and must

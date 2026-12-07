@@ -24,6 +24,7 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 
 ### Changed
 
+- `Workspace::import_rows` replaces `begin_import`, `insert_import_rows`, `commit_import`, and `rollback_import`. The workspace owns the import transaction, so it can no longer be left open.
 - Reworked the table, inspector, schema, form, palette, and compact-window surfaces. The grid header no longer repeats a text-type glyph, the schema manager uses one index header and neutral delete actions, and Form Studio shows an unsaved state.
 - Table filtering now applies as you type, reports the filtered match count, and shows loaded rows separately from the total.
 - The inspector reports a persistent save state and offers Retry after a failed save.
@@ -37,6 +38,7 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Undoing or redoing a row edit after another process changed the same row now keeps lookup rollups and the audit before image exact.
 - Closing a workspace now clears the table's sort and filter, so the next workspace opens with an unsorted, unfiltered grid.
 - Report filtered table counts from the filtered page instead of the unfiltered table metadata, and distinguish `1 match` from `3 rows`.
 - Expose the virtualized table as an ARIA grid with row and column counts, sort state, row selection, and an active descendant.

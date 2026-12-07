@@ -411,26 +411,27 @@ fn rollup_delta_latency_stays_under_two_milliseconds() {
         .insert_row("Invoices", &row(&[("Number", Value::from("BENCH"))]))
         .expect("invoice")
         .id;
-    workspace.begin_import().expect("begin");
-    for batch in 0..20 {
-        let rows: Vec<RowData> = (0..500)
-            .map(|index| {
-                row(&[
-                    ("Invoice", Value::Integer(invoice)),
-                    (
-                        "Label",
-                        Value::from(format!("line {}", batch * 500 + index)),
-                    ),
-                    ("Amount", Value::Integer(index % 500)),
-                    ("Qty", Value::Integer(1)),
-                ])
-            })
-            .collect();
-        workspace
-            .insert_import_rows("Items", &rows)
-            .expect("import");
-    }
-    workspace.commit_import().expect("commit");
+    workspace
+        .import_rows(|writer| {
+            for batch in 0..20 {
+                let rows: Vec<RowData> = (0..500)
+                    .map(|index| {
+                        row(&[
+                            ("Invoice", Value::Integer(invoice)),
+                            (
+                                "Label",
+                                Value::from(format!("line {}", batch * 500 + index)),
+                            ),
+                            ("Amount", Value::Integer(index % 500)),
+                            ("Qty", Value::Integer(1)),
+                        ])
+                    })
+                    .collect();
+                writer.insert_rows("Items", &rows)?;
+            }
+            Ok::<_, StorageError>(())
+        })
+        .expect("import");
     let child_id = workspace
         .page(&PageQuery {
             table: "Items".into(),
@@ -1161,7 +1162,7 @@ fn extremum_ties_nulls_undo_redo_and_moves_match_a_fresh_scan() {
 /// An import that touches parent rollups and is then rolled back must restore
 /// both the visible totals and the cached state, with no audit residue.
 #[test]
-fn rollback_import_restores_rollups_and_audit() {
+fn failed_import_restores_rollups_and_audit() {
     let directory = tempfile::TempDir::new().expect("tempdir");
     let (_path, mut workspace) = rollup_workspace(&directory);
     let invoice = workspace
@@ -1183,27 +1184,30 @@ fn rollback_import_restores_rollups_and_audit() {
     assert_eq!(before[0], Value::Integer(100));
     let audit_before = workspace.audit_entries(1_000, 0).expect("audit").len();
 
-    workspace.begin_import().expect("begin");
-    workspace
-        .insert_import_rows(
-            "Items",
-            &[
-                row(&[
-                    ("Invoice", Value::Integer(invoice)),
-                    ("Label", Value::from("import a")),
-                    ("Amount", Value::Integer(50)),
-                    ("Qty", Value::Integer(1)),
-                ]),
-                row(&[
-                    ("Invoice", Value::Integer(invoice)),
-                    ("Label", Value::from("import b")),
-                    ("Amount", Value::Integer(75)),
-                    ("Qty", Value::Integer(1)),
-                ]),
-            ],
-        )
-        .expect("import rows");
-    workspace.rollback_import().expect("rollback");
+    let error = workspace
+        .import_rows(|writer| {
+            writer.insert_rows(
+                "Items",
+                &[
+                    row(&[
+                        ("Invoice", Value::Integer(invoice)),
+                        ("Label", Value::from("import a")),
+                        ("Amount", Value::Integer(50)),
+                        ("Qty", Value::Integer(1)),
+                    ]),
+                    row(&[
+                        ("Invoice", Value::Integer(invoice)),
+                        ("Label", Value::from("import b")),
+                        ("Amount", Value::Integer(75)),
+                        ("Qty", Value::Integer(1)),
+                    ]),
+                ],
+            )?;
+            // The source fails after rows were written, as a truncated file would.
+            Err::<(), _>(StorageError::Command("source ended early".into()))
+        })
+        .expect_err("a failed source rolls the import back");
+    assert_eq!(error.code_str(), "SLAB_E_COMMAND");
 
     assert_eq!(rollup_values(&workspace, invoice), before);
     assert_eq!(
@@ -1213,19 +1217,19 @@ fn rollback_import_restores_rollups_and_audit() {
     );
     assert!(workspace.integrity_check().expect("integrity").audit_chain);
 
-    workspace.begin_import().expect("begin again");
     workspace
-        .insert_import_rows(
-            "Items",
-            &[row(&[
-                ("Invoice", Value::Integer(invoice)),
-                ("Label", Value::from("committed")),
-                ("Amount", Value::Integer(25)),
-                ("Qty", Value::Integer(1)),
-            ])],
-        )
-        .expect("import rows");
-    workspace.commit_import().expect("commit");
+        .import_rows(|writer| {
+            writer.insert_rows(
+                "Items",
+                &[row(&[
+                    ("Invoice", Value::Integer(invoice)),
+                    ("Label", Value::from("committed")),
+                    ("Amount", Value::Integer(25)),
+                    ("Qty", Value::Integer(1)),
+                ])],
+            )
+        })
+        .expect("import");
     assert_eq!(rollup_values(&workspace, invoice)[0], Value::Integer(125));
 }
 
@@ -1249,24 +1253,23 @@ fn failed_import_batch_rolls_back_every_batch_and_refuses_commit() {
     let audit_before = workspace.audit_entries(100, 0).expect("audit");
     workspace.clear_history();
 
-    workspace.begin_import().expect("begin");
-    workspace
-        .insert_import_rows("Items", &[item(invoice, "pendingfirst")])
-        .expect("earlier batch");
     let error = workspace
-        .insert_import_rows(
-            "Items",
-            &[item(invoice, "pendingsecond"), item(-1, "badreference")],
-        )
-        .expect_err("second row of batch violates foreign key");
-    assert_eq!(error.code_str(), "SLAB_E_FK_VIOLATION");
-    assert_eq!(
-        workspace
-            .commit_import()
-            .expect_err("failed import cannot commit")
-            .code_str(),
-        "SLAB_E_COMMAND"
-    );
+        .import_rows(|writer| {
+            writer
+                .insert_rows("Items", &[item(invoice, "pendingfirst")])
+                .expect("earlier batch");
+            let error = writer
+                .insert_rows(
+                    "Items",
+                    &[item(invoice, "pendingsecond"), item(-1, "badreference")],
+                )
+                .expect_err("second row of batch violates foreign key");
+            assert_eq!(error.code_str(), "SLAB_E_FK_VIOLATION");
+            // A caller that ignores the failed batch still cannot commit.
+            Ok::<_, StorageError>(())
+        })
+        .expect_err("failed import cannot commit");
+    assert_eq!(error.code_str(), "SLAB_E_COMMAND");
     assert_eq!(count_rows(&path, "Items"), 0);
     assert!(
         workspace
@@ -1288,11 +1291,9 @@ fn failed_import_batch_rolls_back_every_batch_and_refuses_commit() {
     assert!(workspace.integrity_check().expect("integrity").audit_chain);
     assert!(!workspace.undo_state().can_undo);
 
-    workspace.begin_import().expect("restart import");
     workspace
-        .insert_import_rows("Items", &[item(invoice, "committed")])
-        .expect("retry batch");
-    workspace.commit_import().expect("commit retry");
+        .import_rows(|writer| writer.insert_rows("Items", &[item(invoice, "committed")]))
+        .expect("retry import");
     assert_eq!(rollup_values(&workspace, invoice)[0], Value::Integer(25));
     workspace.undo().expect("undo committed import");
     assert_eq!(count_rows(&path, "Items"), 0);
@@ -1429,4 +1430,65 @@ fn computed_child_extrema_survive_column_renames() {
         )
         .expect("cached count");
     assert_eq!(cached, 0, "a virtual child column was cached");
+}
+
+#[test]
+fn undo_after_an_external_edit_keeps_rollups_exact() {
+    let directory = tempfile::TempDir::new().expect("tempdir");
+    let (path, mut workspace) = rollup_workspace(&directory);
+    let invoice = workspace
+        .insert_row("Invoices", &row(&[("Number", Value::from("EXT"))]))
+        .expect("invoice")
+        .id;
+    let item = workspace
+        .insert_row(
+            "Items",
+            &row(&[
+                ("Invoice", Value::Integer(invoice)),
+                ("Label", Value::from("line")),
+                ("Amount", Value::Integer(1)),
+                ("Qty", Value::Integer(1)),
+            ]),
+        )
+        .expect("item")
+        .id;
+    workspace
+        .update_row("Items", item, &row(&[("Amount", Value::Integer(2))]))
+        .expect("local edit");
+
+    // A second process edits the same row after the local edit.
+    let mut external = Workspace::open(&path, Box::new(TestClock::new())).expect("second handle");
+    external
+        .update_row("Items", item, &row(&[("Amount", Value::Integer(5))]))
+        .expect("external edit");
+    drop(external);
+
+    // Undo writes the value the local edit replaced. The rollup delta must
+    // start from the row as it is now, not as the local edit last saw it.
+    workspace.undo().expect("undo");
+    assert_eq!(
+        workspace.read_record("Items", item).expect("item").values["Amount"],
+        Value::Integer(1)
+    );
+    assert_eq!(rollup_values(&workspace, invoice)[0], Value::Integer(1));
+    clear_cache(&path);
+    assert_eq!(rollup_values(&workspace, invoice)[0], Value::Integer(1));
+}
+
+#[test]
+fn an_import_that_writes_nothing_keeps_redo() {
+    let directory = tempfile::TempDir::new().expect("tempdir");
+    let (_path, mut workspace) = rollup_workspace(&directory);
+    workspace
+        .insert_row("Invoices", &row(&[("Number", Value::from("REDO"))]))
+        .expect("invoice");
+    workspace.undo().expect("undo");
+    workspace
+        .import_rows(|writer| writer.insert_rows("Invoices", &[]))
+        .expect("empty import");
+    assert!(
+        workspace.undo_state().can_redo,
+        "an empty import cleared redo"
+    );
+    workspace.redo().expect("redo");
 }

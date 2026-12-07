@@ -223,18 +223,17 @@ fn an_imported_row_that_breaks_a_formula_rolls_back() {
             ],
         })
         .expect("table");
-    workspace.begin_import().expect("begin");
-    workspace
-        .insert_import_rows(
+    let imported = workspace.import_rows(|writer| {
+        writer.insert_rows(
             "Rates",
             &[row(&[(
                 "Rate",
                 Value::Decimal(slab_core::Decimal::new(0, 6).expect("zero")),
             )])],
         )
-        .expect("types-only import batch");
+    });
     assert!(
-        workspace.commit_import().is_err(),
+        imported.is_err(),
         "an import committed a row whose formula cannot be read"
     );
     assert_eq!(
@@ -879,7 +878,7 @@ impl slab_core::PolicyHook for DenySecret {
 }
 
 #[test]
-fn insert_recovers_the_writer_then_checks_policy_before_validation() {
+fn insert_checks_policy_before_validation() {
     let mut workspace = workspace();
     workspace
         .create_table(&TableDraft {
@@ -888,18 +887,7 @@ fn insert_recovers_the_writer_then_checks_policy_before_validation() {
         })
         .expect("table");
     let invalid = row(&[("Unknown column", Value::from("invalid"))]);
-    workspace.begin_import().expect("begin import");
-    workspace
-        .insert_import_rows("Secret", &[row(&[("Name", Value::from("pending"))])])
-        .expect("import row");
     workspace.set_policy(std::sync::Arc::new(DenySecret));
-    let error = workspace
-        .insert_row("Secret", &invalid)
-        .expect_err("the writer was busy");
-    assert!(
-        matches!(error, StorageError::Command(ref message) if message.contains("rolled back")),
-        "unexpected error: {error}"
-    );
     let error = workspace
         .insert_row("Secret", &invalid)
         .expect_err("table is denied");
@@ -915,8 +903,6 @@ fn insert_recovers_the_writer_then_checks_policy_before_validation() {
             .rows
             .is_empty()
     );
-    workspace.begin_import().expect("writer is available");
-    workspace.rollback_import().expect("rollback");
 }
 
 fn create_cascade_policy_tables(workspace: &mut Workspace) {
@@ -1267,37 +1253,6 @@ fn undo_does_not_mutate_a_table_denied_by_policy() {
             .is_empty(),
         "undo did not remove the inserted row"
     );
-}
-
-#[test]
-fn undo_recovers_an_abandoned_import_before_checking_policy() {
-    let mut workspace = workspace();
-    workspace
-        .create_table(&TableDraft {
-            name: "Secret".into(),
-            columns: vec![text("Name")],
-        })
-        .expect("table");
-    workspace
-        .insert_row("Secret", &row(&[("Name", Value::Text("secret".into()))]))
-        .expect("insert");
-    workspace.begin_import().expect("begin import");
-    workspace.set_policy(std::sync::Arc::new(DenySecret));
-
-    let error = workspace
-        .undo()
-        .expect_err("undo must refuse the open import");
-    assert!(
-        error
-            .to_string()
-            .contains("abandoned transaction was rolled back"),
-        "undo checked policy before recovering the writer: {error}"
-    );
-    workspace.set_policy(std::sync::Arc::new(slab_core::NoopPolicy));
-    workspace
-        .begin_import()
-        .expect("the writer is usable again");
-    workspace.rollback_import().expect("rollback");
 }
 
 #[test]

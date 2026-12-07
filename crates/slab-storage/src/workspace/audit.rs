@@ -8,7 +8,6 @@ use slab_formula::FormulaDag;
 
 use crate::error::StorageError;
 
-use super::records::{prepare_row, read_stored_record};
 use super::{UNDO_LIMIT, Workspace, read_meta};
 
 pub(super) const GENESIS_HASH: &str =
@@ -34,7 +33,6 @@ impl Workspace {
 
     /// Reverses the most recent command.
     pub fn undo(&mut self) -> Result<UndoState, StorageError> {
-        self.ensure_writer_available()?;
         let Some(command) = self.undo.pop() else {
             return Err(StorageError::NothingToUndo);
         };
@@ -64,7 +62,6 @@ impl Workspace {
 
     /// Reapplies the most recently undone command.
     pub fn redo(&mut self) -> Result<UndoState, StorageError> {
-        self.ensure_writer_available()?;
         let Some(command) = self.redo.pop() else {
             return Err(StorageError::NothingToRedo);
         };
@@ -244,33 +241,13 @@ impl Workspace {
                 _ => {}
             }
         }
-        let current = read_stored_record(self.read_conn(), definition, row_id)?;
-        let command = match current {
-            Some(before) => {
-                let prepared = prepare_row(definition, &target, Some(&before.values), false)?;
-                Command::UpdateRow {
-                    table: table.to_owned(),
-                    before,
-                    after: slab_core::Record {
-                        id: row_id,
-                        values: prepared,
-                    },
-                }
-            }
-            None => {
-                let prepared = prepare_row(definition, &target, None, true)?;
-                Command::InsertRow {
-                    table: table.to_owned(),
-                    row: slab_core::Record {
-                        id: row_id,
-                        values: prepared,
-                    },
-                    children: Vec::new(),
-                }
-            }
-        };
         let summary = format!("Restore {table} #{row_id} revision {audit_id}");
-        self.apply_row_command_with_readback(&command, "restore", &summary)
+        let (record, applied) = self.write_rows(|rows| {
+            rows.restore(table, row_id, &target, &summary)?;
+            rows.read_back(table, row_id)
+        })?;
+        self.publish_undo(applied);
+        Ok(record)
     }
 }
 

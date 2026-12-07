@@ -912,8 +912,6 @@ fn import_transaction_rolls_back_every_row_and_commits_fifty_thousand_in_batches
         .expect("table");
     workspace.clear_history();
 
-    assert!(workspace.insert_import_rows("Bulk", &[]).is_err());
-    workspace.begin_import().expect("begin");
     let mut batch: Vec<RowData> = (0..500)
         .map(|index| {
             row(&[
@@ -922,24 +920,17 @@ fn import_transaction_rolls_back_every_row_and_commits_fifty_thousand_in_batches
             ])
         })
         .collect();
-    workspace
-        .insert_import_rows("Bulk", &batch)
-        .expect("first batch");
-    batch.push(row(&[
-        ("Name", Value::Text("Duplicate".into())),
-        ("Code", Value::Text("C-0".into())),
-    ]));
     let error = workspace
-        .insert_import_rows("Bulk", &batch)
+        .import_rows(|writer| {
+            writer.insert_rows("Bulk", &batch).expect("first batch");
+            batch.push(row(&[
+                ("Name", Value::Text("Duplicate".into())),
+                ("Code", Value::Text("C-0".into())),
+            ]));
+            writer.insert_rows("Bulk", &batch)
+        })
         .expect_err("unique conflict");
     assert_eq!(error.code_str(), "SLAB_E_UNIQUE");
-    assert_eq!(
-        workspace
-            .commit_import()
-            .expect_err("failed import cannot commit")
-            .code_str(),
-        "SLAB_E_COMMAND"
-    );
     assert_eq!(
         workspace
             .page(&PageQuery::first("Bulk", 10))
@@ -960,20 +951,23 @@ fn import_transaction_rolls_back_every_row_and_commits_fifty_thousand_in_batches
     assert!(!workspace.undo_state().can_undo);
 
     let started = std::time::Instant::now();
-    workspace.begin_import().expect("begin large");
-    for chunk in 0..100 {
-        let rows: Vec<RowData> = (0..500)
-            .map(|offset| {
-                let index = chunk * 500 + offset;
-                row(&[
-                    ("Name", Value::Text(format!("Row {index}"))),
-                    ("Code", Value::Text(format!("C-{index}"))),
-                ])
-            })
-            .collect();
-        workspace.insert_import_rows("Bulk", &rows).expect("batch");
-    }
-    workspace.commit_import().expect("commit");
+    workspace
+        .import_rows(|writer| {
+            for chunk in 0..100 {
+                let rows: Vec<RowData> = (0..500)
+                    .map(|offset| {
+                        let index = chunk * 500 + offset;
+                        row(&[
+                            ("Name", Value::Text(format!("Row {index}"))),
+                            ("Code", Value::Text(format!("C-{index}"))),
+                        ])
+                    })
+                    .collect();
+                writer.insert_rows("Bulk", &rows)?;
+            }
+            Ok::<_, slab_storage::StorageError>(())
+        })
+        .expect("import");
     let elapsed = started.elapsed();
     assert!(
         elapsed < std::time::Duration::from_secs(20),

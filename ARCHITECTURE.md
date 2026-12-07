@@ -68,10 +68,10 @@ Four internal readers open with `SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON
 
 Every filtered page registers the active `rusqlite::InterruptHandle` on the page `QueryCancel`, and full-text search registers on a dedicated search handle. Superseding a palette query therefore cannot interrupt a grid or portal page that is still loading. Registrations are token-scoped, so a query that finishes only removes its own handle, and an interrupt reaches every query still registered on that handle. Each workspace generation owns separate page and search handles, so an interrupt aimed at a previous workspace cannot reach the one now on screen. The shell calls `cancel_search` out of band, without taking the writer lock; the superseded SQLite statement returns `SQLITE_INTERRUPT`, which maps to the benign `SLAB_E_CANCELLED` code and never reaches an error toast.
 
-Writes follow one path:
+Writes follow one path. Every row write (insert, update, delete, import, restore, and the undo or redo of a row command) goes through `Workspace::write_rows`, which owns the transaction and hands the caller a `RowWrite`. Schema commands run the same steps in their own transaction.
 
 1. Begin an immediate transaction.
-2. Validate against the schema and formula DAG.
+2. Load the schema under that lock, then validate against it and the formula DAG.
 3. Apply the mutation to a plain SQLite table.
 4. Maintain the affected parent rollups.
 5. Serialize the before and after images as JSON.
@@ -82,7 +82,9 @@ Writes follow one path:
 
 Undo applies the inverse through the same path, so an undo is itself audited and can be redone.
 
-Row updates read the before image and merge the patch inside the immediate write transaction. The computed record, audit entry, and undo command all reflect that write.
+Row updates read the before image and merge the patch inside the immediate write transaction. The computed record, audit entry, and undo command all reflect that write. An undone or redone update also starts from the row as stored under the lock rather than the before image it recorded, so an edit from another process in between cannot skew rollup deltas or the audit's before image.
+
+A failed change inside a `RowWrite` poisons its transaction: later changes are refused and the transaction cannot commit, even if the caller ignores the error.
 
 Cascade deletes authorize the affected child tables inside the same write transaction. Undo restores all captured rows in one transaction and defers foreign-key checks until commit, so a descendant can reference another row restored by that undo.
 
@@ -92,9 +94,7 @@ Cascade deletes authorize the affected child tables inside the same write transa
 
 JSON preview lists columns in the order their keys first appear across rows.
 
-The CSV adapter strips a UTF-8 BOM before header mapping and reports ragged rows as row issues; `apply` treats those issues like conversion failures, so strict imports never silently drop or reinterpret a row. The JSON adapter distinguishes a clean end of stream from a value truncated at EOF by inspecting the final non-whitespace byte, and missing optional keys are nulls rather than row errors. `Workspace::begin_import`, `insert_import_rows`, and `commit_import` wrap the whole production import in one immediate SQLite transaction, so a failure at any batch rolls back every earlier row. FTS inserts use an append-only path; the former delete-then-insert on every new row made bulk import quadratic in the index size. If a caller abandons the import, the next ordinary write rolls the stale transaction back and returns a typed `SLAB_E_COMMAND` refusal; a close rolls it back and completes cleanly. Either path leaves the writer usable instead of permanently wedged.
-
-A failed `insert_import_rows` ends the active import. The caller can begin a fresh import or proceed with ordinary writes.
+The CSV adapter strips a UTF-8 BOM before header mapping and reports ragged rows as row issues; `apply` treats those issues like conversion failures, so strict imports never silently drop or reinterpret a row. The JSON adapter distinguishes a clean end of stream from a value truncated at EOF by inspecting the final non-whitespace byte, and missing optional keys are nulls rather than row errors. `Workspace::import_rows` runs the whole production import in one immediate SQLite transaction. The caller streams bounded batches through `RowWrite::insert_rows`; an error from any batch or from the source rolls back every earlier row, and only a complete import commits and publishes its undo entries. FTS inserts use an append-only path; the former delete-then-insert on every new row made bulk import quadratic in the index size. The transaction lives inside that one call, so a caller cannot leave the writer inside an open import.
 
 ### `slab-print`
 

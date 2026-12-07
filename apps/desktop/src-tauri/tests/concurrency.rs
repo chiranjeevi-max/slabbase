@@ -52,22 +52,16 @@ fn reads_do_not_wait_for_an_active_import() {
         let barrier = Arc::clone(&barrier);
         std::thread::spawn(move || {
             db.write(|workspace| {
-                workspace
-                    .begin_import()
-                    .map_err(slabbase_desktop::ApiError::from)?;
-                let rows: Vec<RowData> = (0..1_000)
-                    .map(|index| row(&format!("bulk {index}")))
-                    .collect();
-                workspace
-                    .insert_import_rows("Docs", &rows)
-                    .map_err(slabbase_desktop::ApiError::from)?;
-                active.store(true, Ordering::SeqCst);
-                barrier.wait();
-                std::thread::sleep(Duration::from_millis(800));
-                workspace
-                    .commit_import()
-                    .map_err(slabbase_desktop::ApiError::from)?;
-                Ok(())
+                workspace.import_rows(|writer| {
+                    let rows: Vec<RowData> = (0..1_000)
+                        .map(|index| row(&format!("bulk {index}")))
+                        .collect();
+                    writer.insert_rows("Docs", &rows)?;
+                    active.store(true, Ordering::SeqCst);
+                    barrier.wait();
+                    std::thread::sleep(Duration::from_millis(800));
+                    Ok::<_, slabbase_desktop::ApiError>(())
+                })
             })
             .expect("write");
         })

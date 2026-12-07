@@ -301,12 +301,6 @@ impl Workspace {
     /// Checkpoints the WAL and consumes the workspace, leaving one
     /// self-contained `.slab` file.
     pub fn close(mut self) -> Result<(), StorageError> {
-        // A caller that abandoned an import must not leave an open transaction
-        // behind. Roll it back before the close checkpoint so the file that
-        // lands on disk contains committed state only.
-        if self.pending_import.take().is_some() || !self.conn.is_autocommit() {
-            let _ = self.conn.execute_batch("ROLLBACK");
-        }
         if self.path.is_some() && !self.read_only {
             // Reader connections must close before the final checkpoint so
             // SQLite can truncate the WAL and delete both sidecars.
