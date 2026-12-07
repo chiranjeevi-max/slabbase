@@ -115,7 +115,12 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
           <input
             autoFocus
             value={query}
+            role="combobox"
             aria-label="Search records and commands"
+            aria-expanded={total > 0}
+            aria-controls="palette-results"
+            aria-autocomplete="list"
+            aria-activedescendant={total > 0 ? `palette-option-${index}` : undefined}
             placeholder="Search records or run a command…"
             onChange={(event) => {
               setQuery(event.target.value);
@@ -144,14 +149,28 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
           />
           <span className="palette-esc">esc</span>
         </div>
-        <div className="palette-results">
+        <span className="sr-only" role="status">
+          {total === 0 ? "No results" : `${total} ${total === 1 ? "result" : "results"}`}
+        </span>
+        <div
+          className="palette-results"
+          id="palette-results"
+          role={total > 0 ? "listbox" : undefined}
+          aria-label={total > 0 ? "Results" : undefined}
+        >
           {filtered.length > 0 && (
-            <>
-              <span className="palette-group">Commands</span>
+            <div role="group" aria-labelledby="palette-group-commands">
+              <span className="palette-group" id="palette-group-commands">
+                Commands
+              </span>
               {filtered.map((command, position) => (
                 <button
                   type="button"
                   key={command.id}
+                  id={`palette-option-${position}`}
+                  role="option"
+                  aria-selected={index === position}
+                  tabIndex={-1}
                   ref={index === position ? activeRowRef : null}
                   className={`palette-row ${index === position ? "active" : ""}`}
                   onMouseMove={() => setIndex(position)}
@@ -161,17 +180,23 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
                   <kbd>{command.hint}</kbd>
                 </button>
               ))}
-            </>
+            </div>
           )}
           {hits.length > 0 && (
-            <>
-              <span className="palette-group">Records</span>
+            <div role="group" aria-labelledby="palette-group-records">
+              <span className="palette-group" id="palette-group-records">
+                Records
+              </span>
               {hits.map((hit, hitIndex) => {
                 const position = filtered.length + hitIndex;
                 return (
                   <button
                     type="button"
                     key={`${hit.table}-${hit.row_id}`}
+                    id={`palette-option-${position}`}
+                    role="option"
+                    aria-selected={index === position}
+                    tabIndex={-1}
                     ref={index === position ? activeRowRef : null}
                     className={`palette-row ${index === position ? "active" : ""}`}
                     onMouseMove={() => setIndex(position)}
@@ -185,7 +210,7 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
                   </button>
                 );
               })}
-            </>
+            </div>
           )}
           {total === 0 && (
             <div className="palette-empty">

@@ -844,7 +844,8 @@ test.describe("interaction polish", () => {
     });
     expect(pointerFocus.outlineStyle).toBe("none");
 
-    await page.keyboard.press("Tab");
+    // The view tabs are one tab stop; the arrow keys move between them.
+    await page.keyboard.press("ArrowRight");
     const keyboardFocus = await page.evaluate(() => {
       const active = document.activeElement as HTMLElement;
       return {
@@ -2584,7 +2585,7 @@ test.describe("interface states", () => {
     await page.getByTestId("search-trigger").click();
     await expect(page.getByTestId("command-palette")).toBeVisible();
     await expect(
-      page.getByTestId("command-palette").getByRole("button", {
+      page.getByTestId("command-palette").getByRole("option", {
         name: "Open Form Studio",
       }),
     ).toBeVisible();
@@ -2654,12 +2655,12 @@ test.describe("interface states", () => {
     await page.getByTestId("search-trigger").click();
     const palette = page.getByTestId("command-palette");
 
-    await expect(palette.getByRole("button", { name: "New record" })).toHaveCount(0);
-    await expect(palette.getByRole("button", { name: "New relation" })).toHaveCount(0);
+    await expect(palette.getByRole("option", { name: "New record" })).toHaveCount(0);
+    await expect(palette.getByRole("option", { name: "New relation" })).toHaveCount(0);
     await expect(
-      palette.getByRole("button", { name: "Load sample workspace" }),
+      palette.getByRole("option", { name: "Load sample workspace" }),
     ).toBeVisible();
-    await palette.getByRole("button", { name: "Open Relations & Schema" }).click();
+    await palette.getByRole("option", { name: "Open Relations & Schema" }).click();
     await expect(page.getByTestId("empty-schema")).toBeVisible();
     await expect(page.getByTestId("empty-schema")).toContainText("No tables to relate");
     expect(errors).toEqual([]);
@@ -2957,6 +2958,22 @@ test.describe("grid edge cases", () => {
     expect(errors).toEqual([]);
   });
 
+  test("Escape returns focus to the export button", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "export menu pass runs once");
+    const errors = await boot(page);
+    const opener = page.getByTestId("sub-toolbar").getByRole("button", { name: "Export" });
+
+    await opener.click();
+    const menu = page.getByTestId("sub-toolbar").getByRole("menu");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem")).toHaveCount(3);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(opener).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+
   test("dropping the sorted and filtered column keeps the grid readable", async ({
     page,
   }) => {
@@ -3053,7 +3070,7 @@ test.describe("view routing edge cases", () => {
     await page.getByLabel("Search records and commands").fill("Hiraya");
     await page
       .getByTestId("command-palette")
-      .getByRole("button", { name: /Hiraya Ceramics/ })
+      .getByRole("option", { name: /Hiraya Ceramics/ })
       .click();
     await expect(page.getByTestId("grid-pane")).toBeVisible();
     await expect(
@@ -3101,7 +3118,7 @@ test.describe("view routing edge cases", () => {
     const search = page.getByLabel("Search records and commands");
     await search.fill("Hiraya");
     await expect(
-      page.getByTestId("command-palette").getByRole("button", { name: /Hiraya Ceramics/ }),
+      page.getByTestId("command-palette").getByRole("option", { name: /Hiraya Ceramics/ }),
     ).toBeVisible();
     // WebKit reports the committing Enter with keyCode 229 after
     // compositionend has already cleared isComposing.
@@ -3373,6 +3390,108 @@ test.describe("recent workspace", () => {
     });
 
     expect(recent).toEqual(["/Users/test/Studio.slab", "/Users/test/Studio.slab", null]);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("keyboard menus and palette", () => {
+  test("the workspace menu takes focus and supports arrow keys", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "menu keyboard pass runs once");
+    const errors = await boot(page);
+    const opener = page.getByTestId("workspace-switcher");
+    const menu = page.locator(".workspace-menu");
+
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    const items = menu.getByRole("menuitem");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(items.last()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(opener).toBeFocused();
+
+    // The arrow keys continue from the row under a resting pointer.
+    await opener.click();
+    await items.nth(2).hover();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(3)).toBeFocused();
+    await expect(menu.locator("button:hover")).toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test("the export menu moves focus with arrow keys", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "menu keyboard pass runs once");
+    const errors = await boot(page);
+    const opener = page.getByTestId("sub-toolbar").getByRole("button", { name: "Export" });
+
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByTestId("sub-toolbar").getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "CSV" })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(menu.getByRole("menuitem", { name: "SQL Script" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(menu).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+
+  test("the view switcher is one tab stop with arrow-key selection", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "tabs keyboard pass runs once");
+    const errors = await boot(page);
+    const tabs = page.getByRole("tablist", { name: "Workspace view" }).getByRole("tab");
+
+    await expect(tabs.nth(0)).toHaveAttribute("tabindex", "0");
+    await expect(tabs.nth(1)).toHaveAttribute("tabindex", "-1");
+    await expect(tabs.nth(0)).toHaveAttribute("aria-controls", "workspace-view");
+    await expect(page.locator("#workspace-view")).toHaveCount(1);
+
+    await tabs.nth(0).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(tabs.nth(1)).toBeFocused();
+    await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("End");
+    await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("ArrowRight");
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("the palette is a combobox that announces its active option", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "palette semantics pass runs once");
+    const errors = await boot(page);
+    await page.keyboard.press("Meta+k");
+    const input = page.getByRole("combobox", { name: "Search records and commands" });
+    await expect(input).toBeFocused();
+    await expect(input).toHaveAttribute("aria-expanded", "true");
+    const listbox = page.getByTestId("command-palette").getByRole("listbox");
+    await expect(listbox).toBeVisible();
+
+    await page.keyboard.press("ArrowDown");
+    const activeId = await input.getAttribute("aria-activedescendant");
+    expect(activeId).toBeTruthy();
+    await expect(page.locator(`[id="${activeId}"]`)).toHaveAttribute("aria-selected", "true");
+    await expect(listbox.getByRole("option").nth(1)).toHaveAttribute("id", activeId!);
+
+    await input.fill("zzzz-no-match");
+    await expect(input).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("command-palette").getByRole("status")).toHaveText(
+      "No results",
+    );
+    await page.keyboard.press("Tab");
+    await expect(input).toBeFocused();
     expect(errors).toEqual([]);
   });
 });

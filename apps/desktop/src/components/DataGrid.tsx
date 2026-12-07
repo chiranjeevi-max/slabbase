@@ -12,6 +12,7 @@ import type { Column, Table } from "../bindings";
 import { api } from "../api";
 import { DENSITY_ROW_HEIGHT } from "../appearance";
 import { pageQueryFor, useStore } from "../store";
+import { useMenuKeyboard } from "../focus";
 import { confirmDestructive } from "../native";
 import { cellText, columnTypeGlyph, isComputedColumn, isNull, isNumericColumn } from "../types";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -691,20 +692,17 @@ function GridToolbar({
   const [compactMenuOpen, setCompactMenuOpen] = useState(false);
   const [composing, setComposing] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const exportButtonRef = useRef<HTMLButtonElement>(null);
   const compactAnchorRef = useRef<HTMLDivElement>(null);
   const exportAnchorRef = useRef<HTMLDivElement>(null);
 
+  useMenuKeyboard(exportOpen, exportAnchorRef, exportButtonRef, () => setExportOpen(false));
+  useMenuKeyboard(compactMenuOpen, compactAnchorRef, moreButtonRef, () =>
+    setCompactMenuOpen(false),
+  );
+
   useEffect(() => {
     if (!compactMenuOpen && !exportOpen) return;
-    const closeMenus = () => {
-      setCompactMenuOpen(false);
-      setExportOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      closeMenus();
-      moreButtonRef.current?.focus();
-    };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (
@@ -713,15 +711,12 @@ function GridToolbar({
       ) {
         return;
       }
-      closeMenus();
+      setCompactMenuOpen(false);
+      setExportOpen(false);
     };
-    window.addEventListener("keydown", onKeyDown);
     window.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [compactMenuOpen, exportOpen]);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [compactMenuOpen, exportOpen, setExportOpen]);
 
   // Apply as the user types. Enter still commits immediately; the 240 ms
   // window keeps a fast typist from issuing one query per keystroke.
@@ -804,6 +799,7 @@ function GridToolbar({
       <div className="menu-anchor desktop-only" ref={exportAnchorRef}>
         <button
           type="button"
+          ref={exportButtonRef}
           className="button compact"
           aria-haspopup="menu"
           aria-expanded={exportOpen}
@@ -813,14 +809,14 @@ function GridToolbar({
           <Icon name="chevronDown" size={10} />
         </button>
         {exportOpen && (
-          <div className="menu" onMouseLeave={() => setExportOpen(false)}>
-            <button type="button" onClick={() => void exportTable("csv")}>
+          <div className="menu" role="menu" onMouseLeave={() => setExportOpen(false)}>
+            <button type="button" role="menuitem" onClick={() => void exportTable("csv")}>
               CSV
             </button>
-            <button type="button" onClick={() => void exportTable("json")}>
+            <button type="button" role="menuitem" onClick={() => void exportTable("json")}>
               JSON
             </button>
-            <button type="button" onClick={() => void exportTable("sql")}>
+            <button type="button" role="menuitem" onClick={() => void exportTable("sql")}>
               SQL Script
             </button>
           </div>

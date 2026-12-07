@@ -162,7 +162,10 @@ export function App() {
         ) : info ? (
           <>
             <div className="app-body">
-              <main className={`workspace ${view === "form" ? "studio-view" : ""}`}>
+              <main
+                id="workspace-view"
+                className={`workspace ${view === "form" ? "studio-view" : ""}`}
+              >
                 {isCompactWindow && tables > 0 && view !== "table" ? (
                   <CompactViewNotice view={view} />
                 ) : tables === 0 && view !== "schema" ? (

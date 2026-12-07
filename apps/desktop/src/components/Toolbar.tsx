@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { useMenuKeyboard } from "../focus";
 import { useStore } from "../store";
 import { Icon } from "./Icons";
 import { AppearancePopover } from "./AppearancePopover";
+
+const VIEWS = [
+  ["table", "Table"],
+  ["form", "Form"],
+  ["schema", "Schema"],
+] as const;
 
 export function Toolbar({
   reserveTrafficLights,
@@ -27,6 +34,8 @@ export function Toolbar({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const switcherRef = useRef<HTMLButtonElement>(null);
+  useMenuKeyboard(menuOpen, menuRef, switcherRef, () => setMenuOpen(false));
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -85,6 +94,7 @@ export function Toolbar({
           <div className="workspace-anchor" ref={menuRef}>
             <button
               type="button"
+              ref={switcherRef}
               className={`workspace-switcher ${menuOpen ? "open" : ""}`}
               onClick={() => setMenuOpen((open) => !open)}
               title={info.path ?? info.name}
@@ -132,19 +142,37 @@ export function Toolbar({
 
       <div className="toolbar-center">
         {info && activeTable && (
-          <div className="view-switcher" role="tablist" aria-label="Workspace view">
-            {(
-              [
-                ["table", "Table"],
-                ["form", "Form"],
-                ["schema", "Schema"],
-              ] as const
-            ).map(([value, label]) => (
+          <div
+            className="view-switcher"
+            role="tablist"
+            aria-label="Workspace view"
+            onKeyDown={(event) => {
+              // One tab stop; the arrow keys, Home, and End move the
+              // selection and focus together.
+              const current = VIEWS.findIndex(([value]) => value === view);
+              let next: number;
+              if (event.key === "ArrowRight") next = (current + 1) % VIEWS.length;
+              else if (event.key === "ArrowLeft") next = (current - 1 + VIEWS.length) % VIEWS.length;
+              else if (event.key === "Home") next = 0;
+              else if (event.key === "End") next = VIEWS.length - 1;
+              else return;
+              event.preventDefault();
+              const [value] = VIEWS[next] ?? VIEWS[0];
+              setView(value);
+              event.currentTarget
+                .querySelector<HTMLElement>(`[data-view="${value}"]`)
+                ?.focus();
+            }}
+          >
+            {VIEWS.map(([value, label]) => (
               <button
                 type="button"
                 role="tab"
                 key={value}
+                data-view={value}
                 aria-selected={view === value}
+                aria-controls="workspace-view"
+                tabIndex={view === value ? 0 : -1}
                 className={view === value ? "active" : ""}
                 onClick={() => setView(value)}
               >
