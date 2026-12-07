@@ -42,6 +42,15 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 - Keep records on screen when a page read fails and offer an inline `Retry`; use one persistent error voice instead of a duplicate toast.
 - Remove dead ends in a zero-table workspace: table-only palette commands are absent, Forms points to table creation, and Relations & Schema has a real empty state.
 - Guard table filtering against IME composition and make the compact table menu dismiss on Escape while returning focus to its trigger.
+- Make the pressed grid cell the active cell, stop sort-header and scrollbar focus from selecting the first row, and clear the active cell when the sort changes.
+- Drop sort and filter state that names a dropped or renamed column, reset it when a schema change moves to another table, and never default the filter picker to a computed column; the grid no longer sticks on an error that Retry cannot clear.
+- Return to Table view when the active table, a palette record hit, or `⌘N` is chosen from Form or Schema view, and end a New Record draft when an undo removes its table.
+- Close only the command palette on Escape, ignore the Enter that commits an IME composition in the palette and schema name fields, and clear a schema error when another table is chosen.
+- Dismiss the previous workspace's overlays and integrity result on open and close, and remember a workspace as recent only after it opens.
+- Keep unsaved Form Studio drafts across view, table, and window-size changes, and ask before the layout picker discards a new form.
+- Reload the audit log after undo or redo, load older entries on request, and show `100+` while more remain.
+- Give the toolbar menus, view switcher, and command palette full keyboard models: focus moves into menus with arrow-key, Home, and End navigation and a native single highlight, the view switcher is one tab stop, and the palette is an ARIA combobox with a live result count.
+- Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 - Keep the desktop shell inside the viewport when macOS classic scrollbars are active, and stabilize the macOS release timing and UI audit CI gates.
 - Round money multiplication and division once at the currency scale, widen decimal remainders before aligning, compare mixed-scale decimals exactly, and widen addition and subtraction before aligning so a representable mixed-scale sum is not rejected; `₹`/`$` totals no longer lose a cent to double rounding.
 - Reject a formula deeper than 128 levels or larger than 16 KiB before recursive consumers see it, drop the expression tree iteratively, and reject an over-limit stored formula at open before any migration so the file is left untouched.

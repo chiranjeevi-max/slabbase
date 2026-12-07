@@ -145,11 +145,11 @@ Schema is a first-class surface beside the table. The active table name is the t
 
 ### Form Studio
 
-Form Studio is a drafting surface: a 12-column grid with a field palette, a canvas, and an inspector for position and binding. Fields, sections, labels, and child portals are placed directly. The snap preview matches the final drop. A dirty draft says `Unsaved`, and starting a new form asks before discarding it.
+Form Studio is a drafting surface: a 12-column grid with a field palette, a canvas, and an inspector for position and binding. Fields, sections, labels, and child portals are placed directly. The snap preview matches the final drop. A dirty draft says `Unsaved` and is kept while the person looks elsewhere: leaving Form view, switching tables, or narrowing the window brings it back unchanged. Starting a new form, or returning to the saved one, asks before discarding it.
 
 ### Command palette
 
-The palette gives the keyboard one place to search commands, tables, and records. It is 540px wide on a full window and narrows with the window. The active row stays in view as the arrows move, and a resting pointer never steals the selection. In an empty workspace it offers only what can actually be done.
+The palette gives the keyboard one place to search commands, tables, and records. It is 540px wide on a full window and narrows with the window. The active row stays in view as the arrows move, and a resting pointer never steals the selection. Focus stays in the search field; assistive technology hears the active result and the result count. In an empty workspace it offers only what can actually be done.
 
 ### Recovery
 

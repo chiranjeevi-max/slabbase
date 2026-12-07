@@ -57,7 +57,10 @@ Toolbar geometry:
 - In Form Studio the palette supports Tab to focus and Enter or Space to add an item. Palette items also support drag and drop.
 - Tab reaches existing Form Studio canvas items. Enter or Space selects the focused item and opens its inspector.
 - Icon controls expose the action in their accessible name. Undo and redo read `Undo <action>` and `Redo <action>`, never the bare action label. The search trigger reads `Search records or run a command` at every width.
-- Menus close on Escape and outside pointer down. The compact table menu returns focus to its trigger.
+- Menus close on Escape and outside pointer down, and Escape returns focus to the trigger without closing the layer underneath. Opening a menu focuses its first item; the arrow keys, Home, and End move between items, Tab closes the menu, and focus follows the pointer. A keyboard-focused item takes the same fill as a hovered one, and only one item is highlighted at a time.
+- The view switcher is one tab stop. The arrow keys, Home, and End select and focus a view.
+- `⌘K` is a combobox: the input owns focus, names the active option through `aria-activedescendant`, and announces the result count in a polite live region. Escape closes only the palette. Enter that commits an IME composition never runs a result.
+- A pointer press makes the pressed grid cell active. Focus that bubbles from a sort header or the inline editor never selects a row, and a new sort clears the active cell.
 
 ### Inactive window
 
@@ -85,7 +88,7 @@ Toolbar geometry:
 - Inline grid editors and inspector fields set `dir="auto"` so mixed Arabic/Hebrew and Latin text isolate correctly.
 - Enter during IME composition is owned by the input method and never commits or dismisses an editor. Commit resumes after `compositionend`.
 - Table filtering applies 240ms after typing stops, or immediately on Enter. Escape clears. The debounce never fires during IME composition; it resumes on `compositionend`.
-- Form Studio shows `Unsaved` while the draft differs from the saved layout. `New Form` asks before discarding a dirty draft. When no item is selected, the form inspector shows a prompt to select one.
+- Form Studio shows `Unsaved` while the draft differs from the saved layout. A dirty draft survives leaving Form view, switching tables, and the compact-window notice, and is restored with `Unsaved` on return; saving clears it. `New Form` asks before discarding a dirty draft, and so does choosing the saved layout over an unsaved new form. When no item is selected, the form inspector shows a prompt to select one.
 - Date-only values round-trip as stored `YYYY-MM-DD` strings in every timezone; rendering never constructs a local `Date` for a calendar-only value.
 
 ### Data states and feedback
@@ -117,7 +120,11 @@ Toolbar geometry:
 - Unsaved Form Studio edits survive a schema refresh, including one caused by the user's own save.
 - A first save attaches the assigned layout ID to the local draft and keeps edits made while the save was pending. Selecting another form keeps that form active when an earlier save completes.
 - A save or rename that completes after a table switch preserves the newer table view and record selection.
-- Undo or redo closes the inspector when it removes the selected record.
+- Undo or redo closes the inspector when it removes the selected record. A schema change that moves to another table ends an open New Record draft.
+- Sort and filter state never names a column the active table no longer has: a schema change drops it, and a move to another table clears it. The filter column defaults to the first column that can be filtered.
+- Choosing the active table, a palette record hit, or `⌘N` from Form or Schema view returns to Table view.
+- Opening or closing a workspace dismisses the previous workspace's overlays and integrity result. Only a workspace that opened is remembered as recent.
+- The audit log reloads after undo or redo and loads older entries on request; the status bar shows `100+` while older entries remain.
 - Once a newer read starts for the same record, an older read cannot clear that record's inspector.
 - Snap previews use the same grid position and size as the final drop. The inspector and canvas share the layout's row and height limits.
 - When a portal switches to another relation, its column list resets to the new child table's defaults.
@@ -283,4 +290,12 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 | Autosave feedback | `inspector reports a completed autosave` |
 | 10,000-row virtualization and cursor paging | `ten thousand rows stay virtualized and page by cursor` |
 | Control border and body text contrast | `control borders and body text meet contrast` |
+| Grid active cell and sort reset | `a pointer click makes the clicked cell active`, `sorting from a header does not select a row`, `a new sort order clears the stale active cell` |
+| Schema changes keep the query valid | `dropping the sorted and filtered column keeps the grid readable`, `the filter column skips a leading computed column` |
+| Table view routing | `choosing the active table from Schema view returns to its grid`, `a palette record hit in the active table opens it from Schema view`, `New Record from Schema view opens the draft beside the grid` |
+| Layered Escape and palette IME | `Escape in the palette leaves the audit drawer open`, `IME composition Enter does not run a palette command` |
+| Workspace-scoped state | `a schema error clears when another table is chosen`, `a record draft ends when an undo removes its table`, `closing the workspace dismisses its overlays and integrity result`, `only a workspace that opened becomes the recent one` |
+| Form draft persistence | `an unsaved form survives leaving Form view`, `an unsaved form survives the compact-window notice`, `a saved form clears its draft`, `choosing the saved layout over a new form asks, then restores it` |
+| Audit log freshness and paging | `undo inside the audit log reloads its entries`, `older audit entries load on request` |
+| Menu, tab, and palette keyboard models | `Escape returns focus to the export button`, `the workspace menu takes focus and supports arrow keys`, `the export menu moves focus with arrow keys`, `the view switcher is one tab stop with arrow-key selection`, `the palette is a combobox that announces its active option` |
 | Inspector after undo and redo | `undo closes the inspector when its selected record is removed`, `redo closes the inspector when its selected record is removed` |
