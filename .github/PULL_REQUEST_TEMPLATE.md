@@ -22,7 +22,7 @@ Note any check that could not run locally and why.
 - [ ] The change keeps the crate dependency direction in `ARCHITECTURE.md` intact.
 - [ ] User-facing visual or interaction changes update `docs/DESIGN_CONTRACT.md` and pass `test:ui`.
 - [ ] Storage-format or public-behavior changes update `ARCHITECTURE.md` and `CHANGELOG.md`.
-- [ ] No generated artifact, personal workspace, secret, or local override file is included.
+- [ ] No generated artifact, personal workspace, or secret is included.
 
 ## Risk and rollback
 
@@ -30,4 +30,4 @@ Explain the failure modes, the compatibility impact, and how to revert the chang
 
 ## AI assistance disclosure (optional)
 
-If substantial AI-agent assistance was used, disclose it here and add a standard `Co-authored-by:` trailer to AI-authored commits, as described in `AGENTS.md`. A local `AGENTS.local.md` override takes precedence for maintainers.
+If substantial AI-agent assistance was used, disclose it here and add a standard `Co-authored-by:` trailer to AI-authored commits, as described in `AGENTS.md`.

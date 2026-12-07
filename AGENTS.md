@@ -113,7 +113,6 @@ A change is ready when all of the following are true:
 
 - Use lowercase Conventional Commits, imperative mood, and a subject strictly under 55 characters. One logical change per commit.
 - Every commit requires a DCO sign-off: `git commit -s`. Sign commits cryptographically when keys are configured: `git commit -S -s`.
-- Do not add tool attribution, generated-by trailers, or unrelated co-author trailers to commits, code, comments, or documentation. The AI-assistance disclosure below is the only exception.
 - Human accountability is mandatory: review, understand, and locally verify every changed line before opening a pull request. Do not submit code you cannot explain or maintain.
 - **AI assistance disclosure:** pull requests with substantial AI-agent assistance must disclose that assistance in the PR description and include a standard `Co-authored-by:` trailer on AI-authored commits.
 - Do not commit secrets, tokens, personal data, or a personal `.slab` workspace. Report vulnerabilities privately under `SECURITY.md`.

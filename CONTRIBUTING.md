@@ -70,8 +70,6 @@ fix(storage): keep cursors stable on null sort keys
 docs: describe audit log retention
 ```
 
-Do not add co-author trailers. Do not add tool attribution to commits, code, comments, or documentation.
-
 ## Code standards
 
 - `slab-core` and `slab-formula` must not gain filesystem, network, SQLite, or UI dependencies.
