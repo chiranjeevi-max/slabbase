@@ -340,7 +340,8 @@ function GridViewport({
       data-testid="grid-scroll"
       role={rows.length > 0 ? "grid" : "region"}
       aria-label={`${table.name} records`}
-      aria-rowcount={rows.length > 0 ? totalRows + 1 : undefined}
+      // -1 tells assistive technology the filtered count is not known yet.
+      aria-rowcount={rows.length > 0 ? (totalRows === null ? -1 : totalRows + 1) : undefined}
       aria-colcount={rows.length > 0 ? columns.length + 1 : undefined}
       aria-multiselectable={rows.length > 0 ? false : undefined}
       aria-activedescendant={activeCellId}
@@ -359,7 +360,8 @@ function GridViewport({
         const fromPointer = pointerFocus.current;
         pointerFocus.current = false;
         if (fromPointer || event.target !== event.currentTarget) return;
-        if (!active && rows.length > 0 && !useStore.getState().creating) {
+        // A deleted record leaves no active cell, even if its id is kept.
+        if (!activeRecord && rows.length > 0 && !useStore.getState().creating) {
           setActive({ id: rows[0]!.id, column: 0 });
           void selectRow(rows[0]!.id);
         }

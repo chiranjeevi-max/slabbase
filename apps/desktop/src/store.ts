@@ -42,10 +42,11 @@ function describeError(error: unknown): { message: string; code?: string } {
 }
 
 // Filtered counts come only from the page. Table metadata counts every row,
-// so it stands in only for an unfiltered view.
-export function rowTotal(state: AppStore): number {
+// so it stands in only for an unfiltered view. Null means the applied filter
+// has no count yet: the loaded rows may still belong to the previous query.
+export function rowTotal(state: AppStore): number | null {
   if (state.totalRows !== null) return state.totalRows;
-  if (state.filters.length > 0) return state.rows.length;
+  if (state.filters.length > 0) return null;
   return (
     state.info?.tables.find((table) => table.name === state.activeTable)?.rowCount ??
     state.rows.length
@@ -125,8 +126,7 @@ export const useStore = create<AppStore>((set, get) => {
       });
     } catch (error) {
       if (token !== pageRequest) return;
-      // The kept total counted the previous query, not this one.
-      set({ loadingRows: false, totalRows: null });
+      set({ loadingRows: false });
       if (isCancelledError(error)) return;
       // The grid owns this failure: a persistent inline bar with Retry is
       // clearer than a transient toast that competes with it. Keep the stable
@@ -293,12 +293,13 @@ export const useStore = create<AppStore>((set, get) => {
             },
           ]
         : [];
-      set({ filters, filterText: text });
+      // The kept total counted the previous filter.
+      set({ filters, filterText: text, totalRows: null });
       await get().loadFirstPage();
     },
 
     clearFilter: async () => {
-      set({ filters: [], filterText: "" });
+      set({ filters: [], filterText: "", totalRows: null });
       await get().loadFirstPage();
     },
 

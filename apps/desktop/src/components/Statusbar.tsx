@@ -149,13 +149,18 @@ function WorkspaceStatus() {
   const total = useStore(rowTotal);
   const hasMore = useStore((state) => state.hasMore);
   const filters = useStore((state) => state.filters);
+  const loadingRows = useStore((state) => state.loadingRows);
   const elapsedMs = useStore((state) => state.elapsedMs);
 
   const count = activeTable ? total : 0;
   const countLabel =
-    filters.length > 0
-      ? `${count.toLocaleString()} ${count === 1 ? "match" : "matches"}`
-      : `${count.toLocaleString()} ${count === 1 ? "row" : "rows"}`;
+    count === null
+      ? loadingRows
+        ? "Filtering…"
+        : null
+      : filters.length > 0
+        ? `${count.toLocaleString()} ${count === 1 ? "match" : "matches"}`
+        : `${count.toLocaleString()} ${count === 1 ? "row" : "rows"}`;
   const showLatency = rows.length > 0 && elapsedMs > 0;
   const formLayout =
     schema?.layouts.find((layout) => layout.id === activeLayoutId) ??
@@ -192,10 +197,14 @@ function WorkspaceStatus() {
       ) : activeTable ? (
         <>
           <span className="status-table">{activeTable}</span>
-          <span className="status-separator" aria-hidden="true">
-            ·
-          </span>
-          <span aria-live="polite">{countLabel}</span>
+          {countLabel !== null && (
+            <>
+              <span className="status-separator" aria-hidden="true">
+                ·
+              </span>
+              <span aria-live="polite">{countLabel}</span>
+            </>
+          )}
           {hasMore && (
             <>
               <span className="status-separator" aria-hidden="true">

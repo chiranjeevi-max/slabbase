@@ -169,7 +169,7 @@ declare global {
 
 async function pauseFixtureCall(
   page: Page,
-  method: "saveLayout" | "getSchema" | "readRecord" | "auditEntries" | "updateRow",
+  method: "saveLayout" | "getSchema" | "readRecord" | "auditEntries" | "updateRow" | "pageRows",
   failureCode?: string,
 ) {
   await page.evaluate(async ({ path, method, failureCode }) => {
@@ -4017,6 +4017,48 @@ test.describe("refresh and save ordering", () => {
     await expect(page.getByTestId("toast")).toContainText("Undid change");
     await expect(rows).toHaveCount(3);
     await expect(grid).toHaveAttribute("aria-activedescendant", new RegExp(`^grid-cell-${id}-`));
+    expect(errors).toEqual([]);
+  });
+
+  test("refocusing the grid after deleting its active record picks a new cell", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active record pass runs once");
+    const errors = await boot(page);
+    await openInspector(page);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByTestId("inspector").getByRole("button", { name: "Delete record" }).click();
+    await expect(page.getByTestId("toast")).toContainText("Record deleted");
+    const grid = page.getByTestId("grid-scroll");
+    await grid.focus();
+    await expect(grid).toHaveAttribute("aria-activedescendant", /^grid-cell-\d+-0$/);
+    expect(errors).toEqual([]);
+  });
+
+  test("a new filter shows no count until its own page lands", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filtered total pass runs once");
+    const errors = await boot(page);
+    const status = page.getByTestId("status-bar");
+    const filter = page.locator(".table-filter input");
+    await filter.fill("Hiraya");
+    await expect(status).toContainText("1 match");
+
+    const pending = await pauseFixtureCall(page, "pageRows");
+    await filter.fill("Studio");
+    await pending.started();
+    await expect(status).toContainText("Filtering…");
+    await expect(status).not.toContainText("1 match");
+    await pending.release();
+    await expect(status).toContainText(/\d+ match/);
+
+    const failing = await pauseFixtureCall(page, "pageRows", "SLAB_E_INTERNAL");
+    await filter.fill("Northlight");
+    await failing.started();
+    await failing.release();
+    await expect(page.getByText("Couldn't refresh records.", { exact: false })).toBeVisible();
+    await expect(status).not.toContainText("match");
     expect(errors).toEqual([]);
   });
 
