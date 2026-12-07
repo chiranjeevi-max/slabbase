@@ -3,7 +3,7 @@ import { schemaActions } from "./storeSchema";
 import { recordActions } from "./storeRecords";
 import { create } from "zustand";
 import { api, SlabError } from "./api";
-import { createRowView, EMPTY_ROW_VIEW } from "./rowView";
+import { createRowView, EMPTY_ROW_VIEW, pageQuery } from "./rowView";
 import { isComputedColumn } from "./types";
 import {
   applyAppearance,
@@ -41,16 +41,12 @@ export function errorText(error: unknown): string {
   return described.code ? `${described.code}: ${described.message}` : described.message;
 }
 
+/** Rows one export or print page asks storage for. */
+const EXPORT_LIMIT = 500;
+
 /** The current Query, as a bounded walk for export and print. */
 export function exportQuery(state: Pick<AppStore, "activeTable" | "sort" | "filters">): PageQuery {
-  return {
-    table: state.activeTable ?? "",
-    limit: 500,
-    cursor: null,
-    sort: state.sort,
-    filters: state.filters,
-    search: null,
-  };
+  return pageQuery(state, null, EXPORT_LIMIT);
 }
 
 /**

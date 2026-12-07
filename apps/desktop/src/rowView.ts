@@ -76,17 +76,7 @@ export function createRowView(
   // supersedes every page still in flight.
   let request = 0;
 
-  const queryFor = (cursor: PageQuery["cursor"]): PageQuery => {
-    const state = get();
-    return {
-      table: state.activeTable ?? "",
-      limit: PAGE_SIZE,
-      cursor,
-      sort: state.sort,
-      filters: state.filters,
-      search: null,
-    };
-  };
+  const queryFor = (cursor: PageQuery["cursor"]) => pageQuery(get(), cursor, PAGE_SIZE);
 
   // ponytail: a refresh reloads only the first page, so a view scrolled past
   // PAGE_SIZE rows shrinks back to it; reload the loaded depth if that bites.
@@ -228,6 +218,22 @@ export function createRowView(
       request += 1;
       set({ ...EMPTY_ROW_VIEW, queryGeneration: get().queryGeneration + 1 });
     },
+  };
+}
+
+/** The storage request for the current Query, starting at `cursor`. */
+export function pageQuery(
+  state: QueryFields,
+  cursor: PageQuery["cursor"],
+  limit: number,
+): PageQuery {
+  return {
+    table: state.activeTable ?? "",
+    limit,
+    cursor,
+    sort: state.sort,
+    filters: state.filters,
+    search: null,
   };
 }
 
