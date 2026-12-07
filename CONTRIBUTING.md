@@ -36,6 +36,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo deny check
 npm --prefix apps/desktop run typecheck
+npm --prefix apps/desktop run test:unit
 npm --prefix apps/desktop run build
 npm --prefix apps/desktop run test:ui
 ```

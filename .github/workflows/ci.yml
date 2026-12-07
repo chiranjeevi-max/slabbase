@@ -47,6 +47,8 @@ jobs:
         run: npm --prefix apps/desktop ci
       - name: Typecheck frontend
         run: npm --prefix apps/desktop run typecheck
+      - name: Unit test frontend
+        run: npm --prefix apps/desktop run test:unit
 
   # macOS jobs run on PRs only with the ok-to-test label.
   rust:
