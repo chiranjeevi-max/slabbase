@@ -94,7 +94,7 @@ export function AuditDrawer() {
           )}
         </div>
         <footer className="drawer-footer">
-          <span>Every change is recorded and can be undone.</span>
+          <span>Every change is recorded here.</span>
         </footer>
       </aside>
     </div>

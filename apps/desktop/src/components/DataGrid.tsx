@@ -11,7 +11,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import type { Column, Table } from "../bindings";
 import { api } from "../api";
 import { DENSITY_ROW_HEIGHT } from "../appearance";
-import { pageQueryFor, useStore } from "../store";
+import { pageQueryFor, rowTotal, useStore } from "../store";
 import { useMenuKeyboard } from "../focus";
 import { confirmDestructive } from "../native";
 import { cellText, columnTypeGlyph, isComputedColumn, isNull, isNumericColumn } from "../types";
@@ -156,9 +156,14 @@ function useGridViewport(rowHeight: number) {
     setEditing(null);
     setActive(null);
     setScrollTop(0);
-    setFilterDraft(filterText);
     scrollRef.current?.scrollTo({ top: 0 });
   }, [activeTable, filterText, sort]);
+
+  // Only an applied filter replaces the box's text. A sort must not wipe a
+  // query the user is still typing.
+  useEffect(() => {
+    setFilterDraft(filterText);
+  }, [activeTable, filterText]);
 
   useEffect(() => {
     // Focus can open the inspector immediately while the single-click timer is
@@ -252,7 +257,7 @@ function GridViewport({
   const loadingRows = useStore((state) => state.loadingRows);
   const pageError = useStore((state) => state.pageError);
   const selectedId = useStore((state) => state.selectedId);
-  const totalRows = useStore((state) => state.totalRows);
+  const totalRows = useStore(rowTotal);
   const updateCell = useStore((state) => state.updateCell);
   const pointerFocus = useRef(false);
   const gridTemplate = useMemo(
@@ -331,7 +336,7 @@ function GridViewport({
       data-testid="grid-scroll"
       role={rows.length > 0 ? "grid" : "region"}
       aria-label={`${table.name} records`}
-      aria-rowcount={rows.length > 0 ? (totalRows ?? rows.length) + 1 : undefined}
+      aria-rowcount={rows.length > 0 ? totalRows + 1 : undefined}
       aria-colcount={rows.length > 0 ? columns.length + 1 : undefined}
       aria-multiselectable={rows.length > 0 ? false : undefined}
       aria-activedescendant={activeCellId}
@@ -398,6 +403,10 @@ function GridViewport({
                   transform: `translateY(${index * rowHeight}px)`,
                 }}
                 onMouseDown={(event) => {
+                  // A secondary press only opens the context menu. Moving the
+                  // selection here would strand the inspector on a record
+                  // whose bundle never loads.
+                  if (event.button !== 0) return;
                   // aria-colindex 1 is the id cell, which is not navigable; a
                   // press there keeps the current column.
                   const colindex = Number(

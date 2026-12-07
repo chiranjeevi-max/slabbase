@@ -50,6 +50,12 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 - Keep unsaved Form Studio drafts across view, table, and window-size changes, and ask before the layout picker discards a new form.
 - Reload the audit log after undo or redo, load older entries on request, and show `100+` while more remain.
 - Give the toolbar menus, view switcher, and command palette full keyboard models: focus moves into menus with arrow-key, Home, and End navigation and a native single highlight, the view switcher is one tab stop, and the palette is an ARIA combobox with a live result count.
+- Keep the filtered match count exact after the next page loads; storage now counts matches on the first filtered page.
+- Trim the filter text, keep a typed filter across a sort change, and keep the open record on a right-click.
+- Keep Retry for every failed inspector field, and drop a stale retry when a newer save of the same field succeeds.
+- Settle a first form save that lands after leaving Form view instead of saving the form twice.
+- Keep a closed audit log closed when undo reloads it, and keep older pages loading after new changes arrive.
+- Drive the width tiers from the effective width after app zoom, size the compact sheet in zoomed units, and keep the schema INDEX label above its checkboxes at narrow widths.
 - Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 - Keep the desktop shell inside the viewport when macOS classic scrollbars are active, and stabilize the macOS release timing and UI audit CI gates.
 - Round money multiplication and division once at the currency scale, widen decimal remainders before aligning, compare mixed-scale decimals exactly, and widen addition and subtraction before aligning so a representable mixed-scale sum is not rejected; `₹`/`$` totals no longer lose a cent to double rounding.

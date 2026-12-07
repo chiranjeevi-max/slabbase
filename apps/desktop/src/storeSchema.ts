@@ -29,16 +29,26 @@ function gridQueryFor(
   const filterable = (name: string) =>
     name === "id" ||
     columns.some((column) => column.name === name && !isComputedColumn(column));
-  const filters = state.filters.filter((filter) => filterable(filter.column));
+  // Keep the same arrays when nothing was dropped: the grid treats a new sort
+  // array as a new sort and resets its position.
+  const sort = state.sort.every((spec) => sortable(spec.column))
+    ? state.sort
+    : state.sort.filter((spec) => sortable(spec.column));
+  const filters = state.filters.every((filter) => filterable(filter.column))
+    ? state.filters
+    : state.filters.filter((filter) => filterable(filter.column));
+  // "id" is only the fallback for a table with nothing else to filter.
+  const fallback = firstEditableColumn(schema, activeTable);
   return {
-    sort: state.sort.filter((spec) => sortable(spec.column)),
+    sort,
     filters,
     // Clear the text with its filter so the box never shows a query the grid
     // is not applying.
-    filterText: filters.length === state.filters.length ? state.filterText : "",
-    filterColumn: filterable(state.filterColumn)
-      ? state.filterColumn
-      : firstEditableColumn(schema, activeTable),
+    filterText: filters === state.filters ? state.filterText : "",
+    filterColumn:
+      filterable(state.filterColumn) && (state.filterColumn !== "id" || fallback === "id")
+        ? state.filterColumn
+        : fallback,
   };
 }
 

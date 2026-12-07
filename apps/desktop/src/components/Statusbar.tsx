@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../store";
+import { rowTotal, useStore } from "../store";
 import { formatTimestamp } from "../types";
 import { Icon } from "./Icons";
 
@@ -146,16 +146,12 @@ function WorkspaceStatus() {
   const audit = useStore((state) => state.audit);
   const auditHasMore = useStore((state) => state.auditHasMore);
   const rows = useStore((state) => state.rows);
-  const totalRows = useStore((state) => state.totalRows);
+  const total = useStore(rowTotal);
   const hasMore = useStore((state) => state.hasMore);
   const filters = useStore((state) => state.filters);
   const elapsedMs = useStore((state) => state.elapsedMs);
 
-  const count = activeTable
-    ? (totalRows ??
-      info?.tables.find((table) => table.name === activeTable)?.rowCount ??
-      rows.length)
-    : 0;
+  const count = activeTable ? total : 0;
   const countLabel =
     filters.length > 0
       ? `${count.toLocaleString()} ${count === 1 ? "match" : "matches"}`

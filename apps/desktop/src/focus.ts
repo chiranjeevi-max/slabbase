@@ -100,14 +100,19 @@ export function useMenuKeyboard(
     const frame = window.requestAnimationFrame(() => items()[0]?.focus());
 
     const onKeyDown = (event: KeyboardEvent) => {
+      const menu = menuRef.current;
+      const owned =
+        Boolean(menu?.contains(document.activeElement)) ||
+        document.activeElement === openerRef.current;
       if (event.key === "Escape") {
+        // A dialog opened over the menu (the palette) owns this Escape.
+        if (!owned) return;
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
         openerRef.current?.focus();
         return;
       }
-      const menu = menuRef.current;
       if (!menu?.contains(document.activeElement)) return;
       if (event.key === "Tab") {
         closeRef.current();

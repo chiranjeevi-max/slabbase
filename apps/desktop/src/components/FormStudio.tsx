@@ -177,6 +177,30 @@ function StudioEditor({
 
 }
 
+// Bumped when New Form replaces a key's draft, so a save that finishes later
+// never hands its id to the unrelated new form.
+const draftEpochs = new Map<string, number>();
+
+// Drafts outlive the editor. When a save lands, the draft it came from takes
+// the saved id, even if the user has left Form view, so the next save
+// updates that layout instead of creating another. Returns the moved draft
+// when the user kept editing during the save.
+function settleDraft(draftKey: string, snapshot: Layout, saved: Layout): Layout | undefined {
+  let moved: Layout | undefined;
+  useStore.setState((state) => {
+    const draft = state.formDrafts[draftKey];
+    if (!draft) return {};
+    const formDrafts = { ...state.formDrafts };
+    delete formDrafts[draftKey];
+    if (draft !== snapshot) {
+      moved = { ...draft, id: saved.id, updated_at: saved.updated_at };
+      formDrafts[`${saved.table}|${saved.id}`] = moved;
+    }
+    return { formDrafts };
+  });
+  return moved;
+}
+
 function useStudioState() {
   const schema = useStore((state) => state.schema);
   const activeTable = useStore((state) => state.activeTable);
@@ -268,6 +292,7 @@ function useStudioState() {
     if (!table) return;
     const begin = () => {
       pendingSave.current = null;
+      draftEpochs.set(key, (draftEpochs.get(key) ?? 0) + 1);
       setSelectedId(null);
       update(defaultLayout(table));
     };
@@ -287,12 +312,18 @@ function useStudioState() {
   const save = async () => {
     const snapshot = layoutRef.current;
     if (!snapshot) return;
+    const draftKey = key;
+    const epoch = draftEpochs.get(draftKey) ?? 0;
     pendingSave.current = snapshot;
     // Keep the live draft mounted through the metadata refresh inside saveLayout.
     dirtyRef.current = true;
     setSaving(true);
     const saved = await saveLayout(snapshot);
     setSaving(false);
+    const moved =
+      saved && (draftEpochs.get(draftKey) ?? 0) === epoch
+        ? settleDraft(draftKey, snapshot, saved)
+        : undefined;
     const current = useStore.getState();
     if (pendingSave.current !== snapshot || current.view !== "form"
       || current.activeTable !== activeTable || current.activeLayoutId !== activeLayoutId) return;
@@ -302,13 +333,13 @@ function useStudioState() {
 
     const editedSinceSave = draft !== snapshot;
     const savedKey = `${saved.table}|${saved.id}`;
-    const next = editedSinceSave ? { ...draft, id: saved.id, updated_at: saved.updated_at } : saved;
+    const next = editedSinceSave
+      ? (moved ?? { ...draft, id: saved.id, updated_at: saved.updated_at })
+      : saved;
     dirtyRef.current = editedSinceSave;
     setDirty(editedSinceSave);
     loadedLayout.current = { key: savedKey, updatedAt: saved.updated_at };
     setLayout(next);
-    storeDraft(key, null);
-    if (editedSinceSave) storeDraft(savedKey, next);
     if (current.activeLayoutId !== saved.id) useStore.setState({ activeLayoutId: saved.id });
   };
 

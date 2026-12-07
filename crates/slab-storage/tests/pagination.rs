@@ -548,3 +548,58 @@ fn decimal_filters_rescale_and_reject_sub_scale_bounds() {
         "a sub-scale bound must not be rounded into a different result set"
     );
 }
+
+/// A filtered first page carries the match count, so the status bar never
+/// labels the unfiltered table size as matches. Continuation pages and
+/// unfiltered pages leave the count to the caller.
+#[test]
+fn filtered_first_page_counts_every_match() {
+    let mut workspace =
+        Workspace::open_in_memory("Counts", Box::new(TestClock::new())).expect("workspace");
+    workspace
+        .create_table(&TableDraft {
+            name: "Clients".into(),
+            columns: vec![text("Name")],
+        })
+        .expect("table");
+    for name in ["Acme", "Acme Labs", "Acme East", "Globex"] {
+        workspace
+            .insert_row("Clients", &row(&[("Name", Value::Text(name.into()))]))
+            .expect("insert");
+    }
+    let filter = Filter {
+        column: "Name".into(),
+        op: FilterOp::Contains,
+        value: Some(Value::Text("Acme".into())),
+    };
+    let first = workspace
+        .page(&PageQuery {
+            table: "Clients".into(),
+            limit: 2,
+            filters: vec![filter.clone()],
+            ..PageQuery::default()
+        })
+        .expect("first filtered page");
+    assert_eq!(first.total_rows, Some(3));
+
+    let second = workspace
+        .page(&PageQuery {
+            table: "Clients".into(),
+            limit: 2,
+            cursor: first.next_cursor.clone(),
+            filters: vec![filter],
+            ..PageQuery::default()
+        })
+        .expect("second filtered page");
+    assert_eq!(second.rows.len(), 1);
+    assert_eq!(second.total_rows, None);
+
+    let unfiltered = workspace
+        .page(&PageQuery {
+            table: "Clients".into(),
+            limit: 2,
+            ..PageQuery::default()
+        })
+        .expect("unfiltered page");
+    assert_eq!(unfiltered.total_rows, None);
+}

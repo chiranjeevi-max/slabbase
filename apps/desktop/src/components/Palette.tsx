@@ -78,6 +78,9 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
     command.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const total = filtered.length + hits.length;
+  // Search results arrive after the query changes, so a kept index can point
+  // past the new list. Clamp it rather than reset the user's place.
+  const active = Math.min(index, Math.max(total - 1, 0));
 
   const choose = (position: number) => {
     if (position < filtered.length) {
@@ -120,7 +123,7 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
             aria-expanded={total > 0}
             aria-controls="palette-results"
             aria-autocomplete="list"
-            aria-activedescendant={total > 0 ? `palette-option-${index}` : undefined}
+            aria-activedescendant={total > 0 ? `palette-option-${active}` : undefined}
             placeholder="Search records or run a command…"
             onChange={(event) => {
               setQuery(event.target.value);
@@ -137,13 +140,13 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
                 setOpen(false);
               } else if (event.key === "ArrowDown") {
                 event.preventDefault();
-                setIndex((current) => (total === 0 ? 0 : (current + 1) % total));
+                setIndex(total === 0 ? 0 : (active + 1) % total);
               } else if (event.key === "ArrowUp") {
                 event.preventDefault();
-                setIndex((current) => (total === 0 ? 0 : (current - 1 + total) % total));
+                setIndex(total === 0 ? 0 : (active - 1 + total) % total);
               } else if (event.key === "Enter") {
                 event.preventDefault();
-                choose(index);
+                choose(active);
               }
             }}
           />
@@ -169,10 +172,10 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
                   key={command.id}
                   id={`palette-option-${position}`}
                   role="option"
-                  aria-selected={index === position}
+                  aria-selected={active === position}
                   tabIndex={-1}
-                  ref={index === position ? activeRowRef : null}
-                  className={`palette-row ${index === position ? "active" : ""}`}
+                  ref={active === position ? activeRowRef : null}
+                  className={`palette-row ${active === position ? "active" : ""}`}
                   onMouseMove={() => setIndex(position)}
                   onClick={() => choose(position)}
                 >
@@ -195,10 +198,10 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
                     key={`${hit.table}-${hit.row_id}`}
                     id={`palette-option-${position}`}
                     role="option"
-                    aria-selected={index === position}
+                    aria-selected={active === position}
                     tabIndex={-1}
-                    ref={index === position ? activeRowRef : null}
-                    className={`palette-row ${index === position ? "active" : ""}`}
+                    ref={active === position ? activeRowRef : null}
+                    className={`palette-row ${active === position ? "active" : ""}`}
                     onMouseMove={() => setIndex(position)}
                     onClick={() => choose(position)}
                   >

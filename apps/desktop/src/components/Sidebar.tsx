@@ -162,7 +162,9 @@ export function Sidebar({
               title={
                 (schema?.tables.length ?? 0) > 0 ? "New form" : "Create a table first"
               }
-              aria-label="New form"
+              aria-label={
+                (schema?.tables.length ?? 0) > 0 ? "New form" : "Create a table first"
+              }
               onClick={() => {
                 if ((schema?.tables.length ?? 0) === 0) {
                   openSchema("table");

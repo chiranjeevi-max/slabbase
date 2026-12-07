@@ -169,6 +169,13 @@ html:root[data-native="true"][data-surface="glass"] .toolbar {
   backdrop-filter: none;
 }
 
+:root {
+  /* Viewport units inside the zoomed .app are scaled by the zoom too, so
+     sizes meant to track the window divide it back out. */
+  --app-vw: calc(1vw / var(--app-zoom, 1));
+  --app-vh: calc(1vh / var(--app-zoom, 1));
+}
+
 .app {
   /* App-level zoom scales this 100% box to fill #root exactly. Percentages
      resolve in the zoomed coordinate space, so no divide is needed; this also
@@ -665,7 +672,7 @@ kbd {
   right: 0;
   z-index: 80;
   width: 300px;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100 * var(--app-vw) - 24px);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -890,7 +897,7 @@ kbd {
   position: fixed;
   inset: 0 auto 0 0;
   z-index: 55;
-  width: min(var(--sidebar-w), 84vw);
+  width: min(var(--sidebar-w), 84 * var(--app-vw));
   transform: translateX(-100%);
   box-shadow: var(--shadow-drawer);
   transition: transform var(--motion-sheet-in) var(--ease);
@@ -3415,7 +3422,8 @@ kbd {
 }
 
 .manage-title-input:hover {
-  border-color: var(--border-hairline);
+  /* The same hover border as a field: the title edits like one. */
+  border-color: color-mix(in srgb, var(--border-control) 75%, var(--text-secondary));
   background: var(--bg-field);
 }
 
@@ -3517,7 +3525,6 @@ kbd {
 }
 
 .manage-name:hover {
-  border-color: var(--border-hairline);
   background: var(--bg-field);
 }
 
@@ -3649,7 +3656,7 @@ kbd {
 
 .modal {
   width: min(660px, 100%);
-  max-height: 88vh;
+  max-height: calc(88 * var(--app-vh));
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated);
@@ -3670,7 +3677,7 @@ kbd {
 
 .print-modal {
   width: min(980px, 100%);
-  height: min(760px, 88vh);
+  height: min(760px, 88 * var(--app-vh));
 }
 
 @keyframes sheet-in {
@@ -4259,7 +4266,7 @@ kbd {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 11vh;
+  padding-top: calc(11 * var(--app-vh));
   background: var(--scrim-palette);
   backdrop-filter: blur(6px);
   animation: fade-in 120ms var(--ease);
@@ -4271,7 +4278,7 @@ kbd {
 
 .palette {
   width: 540px;
-  max-width: calc(100vw - 40px);
+  max-width: calc(100 * var(--app-vw) - 40px);
   background: var(--bg-popover);
   background-image: var(--glass-sheen);
   border: 1px solid var(--border-elevated);
@@ -4337,7 +4344,7 @@ kbd {
 }
 
 .palette-results {
-  max-height: min(500px, calc(100vh - 220px));
+  max-height: min(500px, 100 * var(--app-vh) - 220px);
   padding: 5px 5px 9px;
   overflow: auto;
   scroll-padding-block: 8px;
@@ -4482,7 +4489,7 @@ kbd {
 }
 
 .drawer {
-  width: min(380px, 90vw);
+  width: min(380px, 90 * var(--app-vw));
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -4591,7 +4598,7 @@ kbd {
   bottom: 38px;
   z-index: 100;
   min-height: 34px;
-  max-width: min(560px, calc(100vw - 48px));
+  max-width: min(560px, 100 * var(--app-vw) - 48px);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4950,61 +4957,67 @@ textarea,
    Responsive and motion preferences
 --------------------------------------------------------------------------- */
 
-@media (max-width: 1240px) {
-  .search-trigger {
-    flex-basis: 200px;
-  }
+/* Width tiers are html[data-max-N] attributes that App sets from the width
+   after app zoom; a media query would see the raw window. :where() keeps each
+   rule at the specificity it had as a media query. */
 
-  .table-filter {
-    flex-basis: 200px;
-  }
-
-  .filter-chip {
-    display: none;
-  }
-
-  .studio-palette {
-    flex-basis: 184px;
-    width: 184px;
-  }
-
-  .studio-inspector {
-    flex-basis: 248px;
-    width: 248px;
-  }
+:where(html[data-max-1240]) .search-trigger {
+  flex-basis: 200px;
 }
 
-@media (max-width: 1199px) {
-  .record-panel {
-    position: fixed;
-    top: var(--toolbar-h);
-    right: 0;
-    bottom: var(--statusbar-h);
-    z-index: 30;
-    width: min(420px, 92vw);
-    border-left: 1px solid var(--border-elevated);
-    border-top-left-radius: var(--radius-lg);
-    border-bottom-left-radius: var(--radius-lg);
-    box-shadow: var(--shadow-sheet), var(--bevel-elevated);
-  }
+:where(html[data-max-1240]) .table-filter {
+  flex-basis: 200px;
 }
 
-@media (max-width: 1120px) {
-  .view-switcher button {
-    padding: 0 8px;
-  }
+:where(html[data-max-1240]) .filter-chip {
+  display: none;
+}
 
-  .mapping-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
+:where(html[data-max-1240]) .studio-palette {
+  flex-basis: 184px;
+  width: 184px;
+}
 
-  .schema-manage-pane {
-    flex-basis: 56%;
-  }
+:where(html[data-max-1240]) .studio-inspector {
+  flex-basis: 248px;
+  width: 248px;
+}
 
-  .manage-type {
-    display: none;
-  }
+:where(html[data-max-1199]) .record-panel {
+  position: fixed;
+  top: var(--toolbar-h);
+  right: 0;
+  bottom: var(--statusbar-h);
+  z-index: 30;
+  width: min(420px, 92 * var(--app-vw));
+  border-left: 1px solid var(--border-elevated);
+  border-top-left-radius: var(--radius-lg);
+  border-bottom-left-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet), var(--bevel-elevated);
+}
+
+:where(html[data-max-1120]) .view-switcher button {
+  padding: 0 8px;
+}
+
+:where(html[data-max-1120]) .mapping-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:where(html[data-max-1120]) .schema-manage-pane {
+  flex-basis: 56%;
+}
+
+:where(html[data-max-1120]) .manage-type,
+:where(html[data-max-1120]) .manage-column-head span:nth-child(2) {
+  display: none;
+}
+
+/* With the type column gone, header and rows drop the same track, so INDEX
+   stays over the checkboxes. */
+:where(html[data-max-1120]) .manage-column-head,
+:where(html[data-max-1120]) .manage-row {
+  grid-template-columns: minmax(140px, 1fr) 100px 56px 24px;
 }
 
 /* App zoom reduces the effective layout width without changing the media
@@ -5036,128 +5049,125 @@ textarea,
 /* Compact window mode. Tauri's minimum useful width is the desktop shell;
    this keeps the same data model intact when the window is dragged narrow
    instead of letting the toolbar collide and clip its own controls. */
-@media (max-width: 800px) {
-  .toolbar {
-    gap: var(--space-2);
-    padding: 0 10px;
-  }
+:where(html[data-max-800]) .toolbar {
+  gap: var(--space-2);
+  padding: 0 10px;
+}
 
-  .toolbar-left {
-    flex: 1 1 auto;
-    gap: var(--space-1);
-  }
+:where(html[data-max-800]) .toolbar-left {
+  flex: 1 1 auto;
+  gap: var(--space-1);
+}
 
-  .workspace-switcher {
-    max-width: min(52vw, 200px);
-  }
+:where(html[data-max-800]) .workspace-switcher {
+  max-width: min(52 * var(--app-vw), 200px);
+}
 
-  .toolbar-center {
-    flex: 0 0 28px;
-    justify-content: flex-end;
-    gap: 0;
-  }
+:where(html[data-max-800]) .toolbar-center {
+  flex: 0 0 28px;
+  justify-content: flex-end;
+  gap: 0;
+}
 
-  .view-switcher {
-    display: none;
-  }
+:where(html[data-max-800]) .view-switcher {
+  display: none;
+}
 
-  .search-trigger {
-    flex: 0 0 28px;
-    width: 28px;
-    min-width: 28px;
-    max-width: 28px;
-    justify-content: center;
-    padding: 0;
-  }
+:where(html[data-max-800]) .search-trigger {
+  flex: 0 0 28px;
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  justify-content: center;
+  padding: 0;
+}
 
-  .search-trigger span,
-  .search-trigger kbd {
-    display: none;
-  }
+:where(html[data-max-800]) .search-trigger span,
+:where(html[data-max-800]) .search-trigger kbd {
+  display: none;
+}
 
-  .toolbar-right {
-    display: none;
-  }
+:where(html[data-max-800]) .toolbar-right {
+  display: none;
+}
 
-  .table-toolbar {
-    gap: 6px;
-    padding: 0 10px;
-  }
+:where(html[data-max-800]) .table-toolbar {
+  gap: 6px;
+  padding: 0 10px;
+}
 
-  .table-filter {
-    flex: 1 1 auto;
-    max-width: none;
-    min-width: 96px;
-  }
+:where(html[data-max-800]) .table-filter {
+  flex: 1 1 auto;
+  max-width: none;
+  min-width: 96px;
+}
 
-  .filter-in {
-    display: none;
-  }
+:where(html[data-max-800]) .filter-in {
+  display: none;
+}
 
-  .table-toolbar .toolbar-select {
-    flex: 0 0 92px;
-    width: 92px;
-    min-width: 92px;
-  }
+:where(html[data-max-800]) .table-toolbar .toolbar-select {
+  flex: 0 0 92px;
+  width: 92px;
+  min-width: 92px;
+}
 
-  .desktop-only {
-    display: none;
-  }
+:where(html[data-max-800]) .desktop-only {
+  display: none;
+}
 
-  .compact-only {
-    display: flex;
-  }
+:where(html[data-max-800]) .compact-only {
+  display: flex;
+}
 
-  .table-toolbar .button.compact {
-    padding: 0 9px;
-  }
+:where(html[data-max-800]) .table-toolbar .button.compact {
+  padding: 0 9px;
+}
 
-  .statusbar {
-    gap: var(--space-2);
-    padding: 0 10px;
-  }
+:where(html[data-max-800]) .statusbar {
+  gap: var(--space-2);
+  padding: 0 10px;
+}
 
-  .status-left {
-    gap: var(--space-2);
-  }
+:where(html[data-max-800]) .status-left {
+  gap: var(--space-2);
+}
 
-  .status-right {
-    gap: var(--space-2);
-  }
+:where(html[data-max-800]) .status-right {
+  gap: var(--space-2);
+}
 
-  .status-mono,
-  .status-latency {
-    display: none;
-  }
+:where(html[data-max-800]) .status-mono,
+:where(html[data-max-800]) .status-latency {
+  display: none;
+}
 
-  .index-hint {
-    max-width: 46vw;
-    overflow: hidden;
-  }
+:where(html[data-max-800]) .index-hint {
+  max-width: calc(46 * var(--app-vw));
+  overflow: hidden;
+}
 
-  .index-hint-action {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+:where(html[data-max-800]) .index-hint-action {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
-  .record-panel {
-    width: calc(100vw - 24px);
-    min-width: 0;
-  }
+:where(html[data-max-800]) .record-panel {
+  width: calc(100 * var(--app-vw) - 24px);
+  min-width: 0;
+}
 
-  .inspector-scrim {
-    position: fixed;
-    inset: var(--toolbar-h) 0 var(--statusbar-h);
-    z-index: 29;
-    background: var(--scrim-drawer);
-    animation: fade-in var(--motion-popover-in) var(--ease);
-  }
+:where(html[data-max-800]) .inspector-scrim {
+  position: fixed;
+  inset: var(--toolbar-h) 0 var(--statusbar-h);
+  z-index: 29;
+  background: var(--scrim-drawer);
+  animation: fade-in var(--motion-popover-in) var(--ease);
+}
 
-  .palette {
-    max-width: calc(100vw - 16px);
-  }
-
+:where(html[data-max-800]) .palette {
+  max-width: calc(100 * var(--app-vw) - 16px);
 }
 
 @media (max-height: 760px) {

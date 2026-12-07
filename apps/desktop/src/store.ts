@@ -41,6 +41,17 @@ function describeError(error: unknown): { message: string; code?: string } {
   return { message: "Unexpected failure" };
 }
 
+// Filtered counts come only from the page. Table metadata counts every row,
+// so it stands in only for an unfiltered view.
+export function rowTotal(state: AppStore): number {
+  if (state.totalRows !== null) return state.totalRows;
+  if (state.filters.length > 0) return state.rows.length;
+  return (
+    state.info?.tables.find((table) => table.name === state.activeTable)?.rowCount ??
+    state.rows.length
+  );
+}
+
 export function errorText(error: unknown): string {
   const described = describeError(error);
   return described.code ? `${described.code}: ${described.message}` : described.message;
@@ -276,7 +287,8 @@ export const useStore = create<AppStore>((set, get) => {
             {
               column: state.filterColumn,
               op: "contains",
-              value: { Text: text },
+              // The box may hold stray spaces; match what the user means.
+              value: { Text: text.trim() },
             },
           ]
         : [];
@@ -330,7 +342,8 @@ export const useStore = create<AppStore>((set, get) => {
             rows: [...current.rows, ...appended],
             nextCursor: page.next_cursor,
             hasMore: page.next_cursor !== null,
-            totalRows: page.total_rows,
+            // Storage counts matches on the first page only.
+            totalRows: page.total_rows ?? current.totalRows,
             loadingRows: false,
             pageError: null,
             elapsedMs: page.elapsed_ms,

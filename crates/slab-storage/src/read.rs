@@ -187,6 +187,7 @@ impl Workspace {
                 quote_ident("id")
             )
         };
+        let count_bound = bound.clone();
         let limit_index = bound.len() + 1;
         let sql = format!(
             "SELECT {} FROM {} {where_clause} {order_clause} LIMIT ?{limit_index}",
@@ -227,6 +228,19 @@ impl Workspace {
             records.push(record);
             sort_values.push(sort_value);
         }
+        // A filtered first page also reports how many rows match; continuation
+        // pages leave the count from the first page in place.
+        let total_rows = if query.cursor.is_none() && !where_clause.is_empty() {
+            let total: i64 = conn
+                .prepare_cached(&format!(
+                    "SELECT COUNT(*) FROM {} {where_clause}",
+                    quote_ident(&table.name)
+                ))?
+                .query_row(rusqlite::params_from_iter(count_bound), |row| row.get(0))?;
+            Some(u64::try_from(total).unwrap_or(0))
+        } else {
+            None
+        };
         let next_cursor = if extra {
             records
                 .last()
@@ -254,7 +268,7 @@ impl Workspace {
             rows: records,
             next_cursor,
             elapsed_ms,
-            total_rows: None,
+            total_rows,
             index_hint,
         })
     }

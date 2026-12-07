@@ -21,14 +21,24 @@ export function firstEditableColumn(schema: Schema | null, table: string | null)
 
 const RECENT_KEY = "slabbase.recent";
 
-// Record the path only once storage has accepted it.
+// Record the path only once storage has accepted it. The launcher shortcut
+// is a convenience: a full or blocked localStorage must not keep the
+// workspace that just opened off the screen.
 function rememberRecent(path: string): void {
-  window.localStorage.setItem(RECENT_KEY, path);
+  try {
+    window.localStorage.setItem(RECENT_KEY, path);
+  } catch {
+    // The workspace is open either way.
+  }
 }
 
 function forgetRecent(path: string): void {
-  if (window.localStorage.getItem(RECENT_KEY) === path) {
-    window.localStorage.removeItem(RECENT_KEY);
+  try {
+    if (window.localStorage.getItem(RECENT_KEY) === path) {
+      window.localStorage.removeItem(RECENT_KEY);
+    }
+  } catch {
+    // The failed open is reported on its own.
   }
 }
 
@@ -79,10 +89,17 @@ export function workspaceActions({
   | "backup"
   | "checkIntegrity"
 > {
+  // A read that started before the drawer closed must not reopen it.
+  let auditEpoch = 0;
+  // Rows consumed from storage. It runs ahead of the loaded list when new
+  // changes push already-loaded entries onto the next page.
+  let auditOffset = 0;
+
   return {
     initialize: async () => {
       invalidatePage();
       inspectorRequest.token += 1;
+      auditEpoch += 1;
       set({
         ...WORKSPACE_SCOPED_RESET,
         booting: true,
@@ -182,6 +199,7 @@ export function workspaceActions({
     closeWorkspace: async () => {
       invalidatePage();
       inspectorRequest.token += 1;
+      auditEpoch += 1;
       try {
         await api.closeWorkspace();
         set({
@@ -205,8 +223,11 @@ export function workspaceActions({
     },
 
     openAudit: async () => {
+      const epoch = auditEpoch;
       try {
         const audit = await api.auditEntries(AUDIT_PAGE, 0);
+        if (epoch !== auditEpoch) return;
+        auditOffset = audit.length;
         set({ audit, auditHasMore: audit.length === AUDIT_PAGE, auditOpen: true });
       } catch (error) {
         notifyError(error);
@@ -215,11 +236,20 @@ export function workspaceActions({
 
     loadOlderAudit: async () => {
       const loaded = get().audit;
+      const seen = new Set(loaded.map((entry) => entry.id));
       try {
-        const page = await api.auditEntries(AUDIT_PAGE, loaded.length);
+        // Storage pages by offset, newest first. Skip pages that only repeat
+        // loaded entries so a burst of new changes cannot stall paging.
+        let offset = auditOffset;
+        let page = await api.auditEntries(AUDIT_PAGE, offset);
+        offset += page.length;
+        while (page.length === AUDIT_PAGE && page.every((entry) => seen.has(entry.id))) {
+          page = await api.auditEntries(AUDIT_PAGE, offset);
+          offset += page.length;
+        }
         // An undo can reload the first page while this request is in flight.
         if (get().audit !== loaded) return;
-        const seen = new Set(loaded.map((entry) => entry.id));
+        auditOffset = offset;
         set({
           audit: [...loaded, ...page.filter((entry) => !seen.has(entry.id))],
           auditHasMore: page.length === AUDIT_PAGE,
@@ -229,7 +259,10 @@ export function workspaceActions({
       }
     },
 
-    closeAudit: () => set({ auditOpen: false }),
+    closeAudit: () => {
+      auditEpoch += 1;
+      set({ auditOpen: false });
+    },
 
     backup: async (path) => {
       try {

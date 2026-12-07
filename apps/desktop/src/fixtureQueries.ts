@@ -125,7 +125,12 @@ export function pageOf(
         ? { column: "id", value: { Integer: last.id }, row_id: last.id }
         : null,
     elapsed_ms: 0.8,
-    total_rows: rows.length,
+    // Storage counts matches only on the first page of a filtered or
+    // searched query; the caller keeps that count while it pages.
+    total_rows:
+      !query.cursor && (query.filters.length > 0 || Boolean(query.search?.trim()))
+        ? rows.length
+        : null,
     index_hint: indexHintFor(state, table, query.sort, query.filters),
   };
 }

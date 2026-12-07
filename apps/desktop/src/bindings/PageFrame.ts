@@ -24,7 +24,8 @@ next_cursor: Cursor | null,
  */
 elapsed_ms: number, 
 /**
- * Total rows matching filters, when requested.
+ * Rows matching the filters or search, on the first page of a filtered
+ * query. Continuation and unfiltered pages leave it empty.
  */
 total_rows: number | null, 
 /**

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { isTauri } from "./native";
@@ -28,6 +28,7 @@ const INSPECTOR_MIN = 320;
 const INSPECTOR_MAX = 480;
 const WORKSPACE_MIN = 540;
 const ZOOM_STEPS = [1, 1.25, 1.5, 1.75, 2] as const;
+const WIDTH_BREAKPOINTS = [1240, 1199, 1120, 800] as const;
 
 function readZoom(): number {
   const stored = Number(window.localStorage.getItem("slabbase.zoom.v1"));
@@ -63,7 +64,7 @@ export function App() {
   const effectiveWidth = viewportWidth / zoom;
   const isNarrowSidebar = narrowQuery || effectiveWidth < 1080;
   const isInspectorOverlay = inspectorQuery || effectiveWidth < 1200;
-  const isCompactWindow = effectiveWidth < 800;
+  const isCompactWindow = effectiveWidth <= 800;
   const inspectorPresence = usePresence(view === "table" && inspectorOpen, 110);
   const sidebarToggleRef = useRef<() => void>(() => {});
   const lastMenuUndoRef = useRef(0);
@@ -71,6 +72,16 @@ export function App() {
   useEffect(() => {
     if (isNarrowSidebar) setSidebarOverlay(false);
   }, [isNarrowSidebar]);
+
+  // App zoom scales .app with CSS zoom, which media queries never see. The
+  // width breakpoints in styles.css read these attributes instead, so CSS and
+  // the layout decisions above agree on one effective width.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    for (const limit of WIDTH_BREAKPOINTS) {
+      root.toggleAttribute(`data-max-${limit}`, effectiveWidth <= limit);
+    }
+  }, [effectiveWidth]);
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -166,7 +177,7 @@ export function App() {
                 id="workspace-view"
                 className={`workspace ${view === "form" ? "studio-view" : ""}`}
               >
-                {isCompactWindow && tables > 0 && view !== "table" ? (
+                {isCompactWindow && view !== "table" ? (
                   <CompactViewNotice view={view} />
                 ) : tables === 0 && view !== "schema" ? (
                   <EmptyWorkspace />

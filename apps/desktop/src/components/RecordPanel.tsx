@@ -38,7 +38,11 @@ export function RecordPanel({
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">(
     "idle",
   );
-  const failedEdit = useRef<{ column: string; value: Value } | null>(null);
+  // Unsaved values by column, so one field's success never hides another's
+  // failure, and the latest commit per column, so a late result from an
+  // older commit cannot overwrite the newer one's state.
+  const failedEdits = useRef(new Map<string, Value>());
+  const latestCommit = useRef(new Map<string, number>());
   const panelStyle = { "--inspector-w": `${width}px` } as CSSProperties;
 
   const table = schema?.tables.find((candidate) => candidate.name === activeTable);
@@ -53,7 +57,8 @@ export function RecordPanel({
     // A save state belongs to one record. Selecting another record starts a
     // fresh state; a successful save stays visible until the next edit.
     setSaveStatus("idle");
-    failedEdit.current = null;
+    failedEdits.current.clear();
+    latestCommit.current.clear();
   }, [selectedId, table?.name]);
 
   if (!table) {
@@ -104,6 +109,8 @@ export function RecordPanel({
       return false;
     }
     setSaveStatus("saving");
+    const attempt = (latestCommit.current.get(column) ?? 0) + 1;
+    latestCommit.current.set(column, attempt);
     const ok = await useStore
       .getState()
       .updateCell(table.name, selectedId, column, value);
@@ -111,14 +118,14 @@ export function RecordPanel({
     if (current.selectedId !== selectedId || current.activeTable !== table.name) {
       return false;
     }
+    if (latestCommit.current.get(column) !== attempt) return ok;
     if (ok) {
-      failedEdit.current = null;
+      failedEdits.current.delete(column);
       setPulse(column);
-      setSaveStatus("saved");
     } else {
-      failedEdit.current = { column, value };
-      setSaveStatus("error");
+      failedEdits.current.set(column, value);
     }
+    setSaveStatus(failedEdits.current.size > 0 ? "error" : "saved");
     return ok;
   };
 
@@ -151,8 +158,9 @@ export function RecordPanel({
                 type="button"
                 className="save-retry"
                 onClick={() => {
-                  const failed = failedEdit.current;
-                  if (failed) void commit(failed.column, failed.value);
+                  for (const [column, value] of failedEdits.current) {
+                    void commit(column, value);
+                  }
                 }}
               >
                 Retry

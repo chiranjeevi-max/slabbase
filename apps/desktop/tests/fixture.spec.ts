@@ -225,7 +225,7 @@ test("an explicit null fails a required fixture column even with a default", asy
   await expect(fixtureCall("insert_row", {
     table, values: { Name: { Text: "Null" }, Approved: "Null" },
   }, "full")).rejects.toMatchObject({ code: "SLAB_E_TYPE" });
-  expect((await filteredPage(table, [])).total_rows).toBe(3);
+  expect((await filteredPage(table, [])).rows).toHaveLength(3);
   expect(await fixtureCall("undo_state", {}, "full")).toEqual(undoBefore);
 });
 
