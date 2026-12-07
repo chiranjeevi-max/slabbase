@@ -39,10 +39,13 @@ export function RecordPanel({
     "idle",
   );
   // Unsaved values by column, so one field's success never hides another's
-  // failure, and the latest commit per column, so a late result from an
-  // older commit cannot overwrite the newer one's state.
+  // failure; the latest attempt per column, so a late result from an older
+  // commit cannot overwrite the newer one's state; and the columns whose
+  // latest attempt is still in flight. Attempt numbers outlive a selection
+  // change, so a save from before it can never match one started after.
   const failedEdits = useRef(new Map<string, Value>());
   const latestCommit = useRef(new Map<string, number>());
+  const pendingCommits = useRef(new Set<string>());
   const panelStyle = { "--inspector-w": `${width}px` } as CSSProperties;
 
   const table = schema?.tables.find((candidate) => candidate.name === activeTable);
@@ -58,7 +61,7 @@ export function RecordPanel({
     // fresh state; a successful save stays visible until the next edit.
     setSaveStatus("idle");
     failedEdits.current.clear();
-    latestCommit.current.clear();
+    pendingCommits.current.clear();
   }, [selectedId, table?.name]);
 
   if (!table) {
@@ -111,6 +114,10 @@ export function RecordPanel({
     setSaveStatus("saving");
     const attempt = (latestCommit.current.get(column) ?? 0) + 1;
     latestCommit.current.set(column, attempt);
+    // This value supersedes the column's earlier failure; Retry must never
+    // replay the older value over it.
+    failedEdits.current.delete(column);
+    pendingCommits.current.add(column);
     const ok = await useStore
       .getState()
       .updateCell(table.name, selectedId, column, value);
@@ -119,13 +126,16 @@ export function RecordPanel({
       return false;
     }
     if (latestCommit.current.get(column) !== attempt) return ok;
-    if (ok) {
-      failedEdits.current.delete(column);
-      setPulse(column);
-    } else {
-      failedEdits.current.set(column, value);
-    }
-    setSaveStatus(failedEdits.current.size > 0 ? "error" : "saved");
+    pendingCommits.current.delete(column);
+    if (ok) setPulse(column);
+    else failedEdits.current.set(column, value);
+    setSaveStatus(
+      failedEdits.current.size > 0
+        ? "error"
+        : pendingCommits.current.size > 0
+          ? "saving"
+          : "saved",
+    );
     return ok;
   };
 
@@ -158,7 +168,7 @@ export function RecordPanel({
                 type="button"
                 className="save-retry"
                 onClick={() => {
-                  for (const [column, value] of failedEdits.current) {
+                  for (const [column, value] of [...failedEdits.current]) {
                     void commit(column, value);
                   }
                 }}

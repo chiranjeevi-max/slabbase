@@ -56,6 +56,9 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 - Settle a first form save that lands after leaving Form view instead of saving the form twice.
 - Keep a closed audit log closed when undo reloads it, and keep older pages loading after new changes arrive.
 - Drive the width tiers from the effective width after app zoom, size the compact sheet in zoomed units, and keep the schema INDEX label above its checkboxes at narrow widths.
+- Keep the grid's active cell on its record when an undo or refresh moves it to another row, and list undo and redo in the palette when no tables remain.
+- Reopen Form view on a form whose first save landed in the background, and keep a discarded new form's late save from moving the saved form's edits.
+- Replace a field's failure when it saves again, keep `Saving…` while any save is pending, drop a stale filtered total when a reload fails, and ignore an older audit reload.
 - Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 - Keep the desktop shell inside the viewport when macOS classic scrollbars are active, and stabilize the macOS release timing and UI audit CI gates.
 - Round money multiplication and division once at the currency scale, widen decimal remainders before aligning, compare mixed-scale decimals exactly, and widen addition and subtraction before aligning so a representable mixed-scale sum is not rejected; `₹`/`$` totals no longer lose a cent to double rounding.

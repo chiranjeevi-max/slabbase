@@ -127,7 +127,9 @@ function useGridViewport(rowHeight: number) {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(600);
   const [editing, setEditing] = useState<{ id: number; column: string } | null>(null);
-  const [active, setActive] = useState<{ row: number; column: number } | null>(null);
+  // The active cell names its record, not a row index: a refresh under the
+  // same sort (an undo, a save) can move records to other indexes.
+  const [active, setActive] = useState<{ id: number; column: number } | null>(null);
   const [filterDraft, setFilterDraft] = useState(filterText);
   const [overflowRight, setOverflowRight] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
@@ -151,8 +153,8 @@ function useGridViewport(rowHeight: number) {
       window.clearTimeout(selectTimer.current);
       selectTimer.current = null;
     }
-    // A table, filter, or sort change replaces the loaded rows, so a kept row
-    // index would point the active cell at a different record.
+    // A table, filter, or sort change replaces the loaded rows and returns to
+    // the top, so the active cell starts over.
     setEditing(null);
     setActive(null);
     setScrollTop(0);
@@ -289,10 +291,12 @@ function GridViewport({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const direction = event.key === "ArrowDown" ? 1 : -1;
-      const nextRow = Math.max(0, Math.min(rows.length - 1, active.row + direction));
-      setActive({ ...active, row: nextRow });
+      const row = rows.findIndex((record) => record.id === active.id);
+      const nextRow = Math.max(0, Math.min(rows.length - 1, row + direction));
       const record = rows[nextRow];
-      if (record) void selectRow(record.id);
+      if (!record) return;
+      setActive({ ...active, id: record.id });
+      void selectRow(record.id);
 
       const element = event.currentTarget;
       const top = HEADER_HEIGHT + nextRow * rowHeight;
@@ -308,7 +312,7 @@ function GridViewport({
       const nextColumn = Math.max(0, Math.min(columns.length - 1, active.column + direction));
       setActive({ ...active, column: nextColumn });
     } else if (event.key === "Enter") {
-      const record = rows[active.row];
+      const record = rows.find((candidate) => candidate.id === active.id);
       const column = columns[active.column];
       if (record && column && !isComputedColumn(column)) {
         event.preventDefault();
@@ -317,7 +321,7 @@ function GridViewport({
     }
   };
 
-  const activeRecord = active ? rows[active.row] : undefined;
+  const activeRecord = active ? rows.find((record) => record.id === active.id) : undefined;
   const activeColumn = active ? columns[active.column] : undefined;
   const activeVisible =
     active !== null &&
@@ -356,7 +360,7 @@ function GridViewport({
         pointerFocus.current = false;
         if (fromPointer || event.target !== event.currentTarget) return;
         if (!active && rows.length > 0 && !useStore.getState().creating) {
-          setActive({ row: 0, column: 0 });
+          setActive({ id: rows[0]!.id, column: 0 });
           void selectRow(rows[0]!.id);
         }
       }}
@@ -415,7 +419,7 @@ function GridViewport({
                       ?.getAttribute("aria-colindex"),
                   );
                   setActive({
-                    row: index,
+                    id: record.id,
                     column: colindex >= 2 ? colindex - 2 : (active?.column ?? 0),
                   });
                   // Highlight immediately. The inspector still opens after the
@@ -448,7 +452,7 @@ function GridViewport({
                       className={`grid-cell ${
                         isNumericColumn(column) ? "numeric" : ""
                       } ${isComputedColumn(column) ? "computed" : ""} ${
-                        active?.row === index && active.column === columnIndex
+                        active?.id === record.id && active.column === columnIndex
                           ? "focused"
                           : ""
                       }`}

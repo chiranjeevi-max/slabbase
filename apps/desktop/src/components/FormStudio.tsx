@@ -177,8 +177,8 @@ function StudioEditor({
 
 }
 
-// Bumped when New Form replaces a key's draft, so a save that finishes later
-// never hands its id to the unrelated new form.
+// Bumped when New Form or a confirmed discard replaces a key's draft, so a save
+// that finishes later never hands its id to an unrelated draft.
 const draftEpochs = new Map<string, number>();
 
 // Drafts outlive the editor. When a save lands, the draft it came from takes
@@ -282,6 +282,7 @@ function useStudioState() {
       "Discard",
     ).then((ok) => {
       if (!ok) return;
+      draftEpochs.set(key, (draftEpochs.get(key) ?? 0) + 1);
       storeDraft(key, null);
       const existing = schema?.layouts.find((candidate) => candidate.id === id) ?? null;
       loadSaved(existing, existing?.updated_at ?? -1);
@@ -326,7 +327,16 @@ function useStudioState() {
         : undefined;
     const current = useStore.getState();
     if (pendingSave.current !== snapshot || current.view !== "form"
-      || current.activeTable !== activeTable || current.activeLayoutId !== activeLayoutId) return;
+      || current.activeTable !== activeTable || current.activeLayoutId !== activeLayoutId) {
+      // The editor is gone, but the user picked no other form: the saved one
+      // is what Form view should open next.
+      if (saved && current.view !== "form" && current.activeTable === activeTable
+        && current.activeLayoutId === activeLayoutId
+        && (draftEpochs.get(draftKey) ?? 0) === epoch) {
+        useStore.setState({ activeLayoutId: saved.id });
+      }
+      return;
+    }
     pendingSave.current = null;
     const draft = layoutRef.current;
     if (!saved || !draft) return;

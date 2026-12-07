@@ -89,7 +89,8 @@ export function workspaceActions({
   | "backup"
   | "checkIntegrity"
 > {
-  // A read that started before the drawer closed must not reopen it.
+  // Only the latest audit read may land: one that started before a close or
+  // a newer reload must not reopen the drawer or replace a newer page.
   let auditEpoch = 0;
   // Rows consumed from storage. It runs ahead of the loaded list when new
   // changes push already-loaded entries onto the next page.
@@ -223,7 +224,7 @@ export function workspaceActions({
     },
 
     openAudit: async () => {
-      const epoch = auditEpoch;
+      const epoch = ++auditEpoch;
       try {
         const audit = await api.auditEntries(AUDIT_PAGE, 0);
         if (epoch !== auditEpoch) return;

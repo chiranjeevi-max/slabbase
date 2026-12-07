@@ -169,7 +169,7 @@ declare global {
 
 async function pauseFixtureCall(
   page: Page,
-  method: "saveLayout" | "getSchema" | "readRecord" | "auditEntries",
+  method: "saveLayout" | "getSchema" | "readRecord" | "auditEntries" | "updateRow",
   failureCode?: string,
 ) {
   await page.evaluate(async ({ path, method, failureCode }) => {
@@ -3527,6 +3527,69 @@ test.describe("record and form saves", () => {
     expect(errors).toEqual([]);
   });
 
+  test("edits made during a first save return with the new layout", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form save pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const savedId = await picker.inputValue();
+    const saved = await picker.locator("option").count();
+
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await name.fill("Background save form");
+    const call = await pauseFixtureCall(page, "saveLayout");
+    await page.getByRole("button", { name: "Save Form", exact: true }).click();
+    await call.started();
+    await name.fill("Background save form, edited");
+    await page.keyboard.press("Meta+1");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await call.release();
+    await settle(page);
+
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(name).toHaveValue("Background save form, edited");
+    await expect(picker).not.toHaveValue(savedId);
+    await expect(picker).not.toHaveValue("");
+    await expect(page.locator(".studio-dirty")).toHaveCount(1);
+    await page.getByRole("button", { name: "Save Form", exact: true }).click();
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+    await expect(picker.locator("option")).toHaveCount(saved + 1);
+    expect(errors).toEqual([]);
+  });
+
+  test("a discarded new form's late save leaves the saved form's edits alone", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form save pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const savedId = await picker.inputValue();
+
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await name.fill("Throwaway form");
+    const call = await pauseFixtureCall(page, "saveLayout");
+    await page.getByRole("button", { name: "Save Form", exact: true }).click();
+    await call.started();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await picker.selectOption(savedId);
+    await expect(picker).toHaveValue(savedId);
+    await name.fill("Edited saved form");
+    await call.release();
+    await settle(page);
+
+    await page.keyboard.press("Meta+1");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(picker).toHaveValue(savedId);
+    await expect(name).toHaveValue("Edited saved form");
+    expect(errors).toEqual([]);
+  });
+
   test("a failed field stays retryable after another field saves", async ({ page }) => {
     const width = page.viewportSize()?.width ?? 0;
     test.skip(width !== 1440, "save recovery pass runs once");
@@ -3928,6 +3991,198 @@ test.describe("names, focus, and borders", () => {
     const fieldHover = await name.evaluate((element) => getComputedStyle(element).borderTopColor);
     await title.hover();
     await expect(title).toHaveCSS("border-top-color", fieldHover);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("refresh and save ordering", () => {
+  test("undo that restores an earlier row keeps the active cell on its record", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active record pass runs once");
+    const errors = await boot(page);
+    const inspector = page.getByTestId("inspector");
+    const rows = page.getByTestId("grid-row");
+    await openInspector(page);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await inspector.getByRole("button", { name: "Delete record" }).click();
+    await expect(page.getByTestId("toast")).toContainText("Record deleted");
+
+    await rows.nth(1).click();
+    const id = (await inspector.locator(".record-id").textContent())?.replace("#", "");
+    const grid = page.getByTestId("grid-scroll");
+    await expect(grid).toHaveAttribute("aria-activedescendant", new RegExp(`^grid-cell-${id}-`));
+    await runHistoryAction(page, "undo");
+    await expect(page.getByTestId("toast")).toContainText("Undid change");
+    await expect(rows).toHaveCount(3);
+    await expect(grid).toHaveAttribute("aria-activedescendant", new RegExp(`^grid-cell-${id}-`));
+    expect(errors).toEqual([]);
+  });
+
+  test("the palette offers redo after undoing the first table", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "palette history pass runs once");
+    const errors = await boot(page, { fixture: "empty" });
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import("../src/store");
+      await useStore.getState().createTable({ name: "Notes", columns: [] });
+    });
+    await expect(page.getByTestId("empty-workspace")).toBeHidden();
+    await runHistoryAction(page, "undo");
+    await expect(page.getByTestId("empty-workspace")).toBeVisible();
+    await page.keyboard.press("Meta+k");
+    await expect(page.getByRole("option", { name: /Redo last change/ })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a save started before reselecting a record cannot claim a newer save", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "save ordering pass runs once");
+    const errors = await boot(page, { fixture: "bulk" });
+    await openInspector(page);
+    const inspector = page.getByTestId("inspector");
+    const status = inspector.locator(".save-status");
+    const select = inspector.getByRole("combobox", { name: "Status", exact: true });
+    const rows = page.getByTestId("grid-row");
+    const heading = inspector.locator(".record-id");
+    const first = await heading.textContent();
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.updateRow;
+      Reflect.set(api, "updateRow", async () => {
+        Reflect.set(api, "updateRow", original);
+        await new Promise<void>((resolve) => {
+          window.__slabTestReleaseFixtureCall = resolve;
+        });
+        throw new SlabError("SLAB_E_INTERNAL", "The record could not be saved.");
+      });
+    });
+
+    await select.selectOption("Paid");
+    await page.waitForFunction(() => Boolean(window.__slabTestReleaseFixtureCall));
+    await rows.nth(1).click();
+    await expect(heading).not.toHaveText(first ?? "");
+    await rows.first().click();
+    await expect(heading).toHaveText(first ?? "");
+    await select.selectOption("Overdue");
+    await expect(status).toHaveText("Saved");
+    await page.evaluate(() => window.__slabTestReleaseFixtureCall?.());
+    await settle(page);
+    await expect(status).toHaveText("Saved");
+    expect(errors).toEqual([]);
+  });
+
+  test("a field's new save replaces its old failure", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "save recovery pass runs once");
+    const errors = await boot(page);
+    await openInspector(page);
+    const inspector = page.getByTestId("inspector");
+    const status = inspector.locator(".save-status");
+    const name = inspector.getByRole("textbox", { name: "Name", exact: true }).first();
+    const notes = inspector.locator('.record-form textarea[aria-label="Notes"]');
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.updateRow;
+      Reflect.set(api, "updateRow", async () => {
+        Reflect.set(api, "updateRow", original);
+        throw new SlabError("SLAB_E_INTERNAL", "The record could not be saved.");
+      });
+    });
+
+    await name.fill("First try");
+    await name.press("Tab");
+    await expect(status).toContainText("Not saved");
+    const call = await pauseFixtureCall(page, "updateRow");
+    await name.fill("Second try");
+    await name.press("Tab");
+    await call.started();
+    await notes.fill("Saved while the name is pending.");
+    await notes.press("Tab");
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const { useStore } = (await import("/src/store.ts")) as typeof import(
+            "../src/store"
+          );
+          return JSON.stringify(useStore.getState().bundle?.record.values["Notes"]);
+        }),
+      )
+      .toContain("Saved while the name is pending.");
+    await expect(status).toHaveText("Saving…");
+    await call.release();
+    await expect(status).toHaveText("Saved");
+    await expect(inspector.locator(".record-heading h2")).toHaveText("Second try");
+    expect(errors).toEqual([]);
+  });
+
+  test("a failed reload after clearing a filter drops the filtered total", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filtered total pass runs once");
+    const errors = await boot(page);
+    const status = page.getByTestId("status-bar");
+    const unfiltered = (await status.textContent())?.match(/\d[\d,]* rows?/)?.[0] ?? "";
+    expect(unfiltered).not.toBe("");
+    const filter = page.locator(".table-filter input");
+    await filter.fill("Hiraya");
+    await expect(status).toContainText("1 match");
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.pageRows;
+      Reflect.set(api, "pageRows", async () => {
+        Reflect.set(api, "pageRows", original);
+        throw new SlabError("SLAB_E_INTERNAL", "The page could not be read.");
+      });
+    });
+    await filter.press("Escape");
+    await expect(page.getByText("Couldn't refresh records.", { exact: false })).toBeVisible();
+    await expect(status).toContainText(unfiltered);
+    expect(errors).toEqual([]);
+  });
+
+  test("an older audit reload cannot replace a newer one", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "audit reload pass runs once");
+    const errors = await boot(page);
+    await createNamedRecord(page, "Overlap one");
+    await createNamedRecord(page, "Overlap two");
+    await page.keyboard.press("Meta+4");
+    const drawer = page.getByTestId("audit-drawer");
+    await expect(drawer).toBeVisible();
+    // The first reload answers last, with a page that predates the newest entry.
+    await page.evaluate(async () => {
+      const { api } = (await import("/src/api.ts")) as typeof import("../src/api");
+      const original = api.auditEntries;
+      Reflect.set(api, "auditEntries", async (...args: Parameters<typeof original>) => {
+        Reflect.set(api, "auditEntries", original);
+        const entries = await original(...args);
+        await new Promise<void>((resolve) => {
+          window.__slabTestReleaseFixtureCall = resolve;
+        });
+        return entries.slice(1);
+      });
+    });
+
+    await drawer.getByRole("button", { name: "Undo" }).click();
+    await page.waitForFunction(() => Boolean(window.__slabTestReleaseFixtureCall));
+    await drawer.getByRole("button", { name: "Undo" }).click();
+    await settle(page);
+    const entries = drawer.locator(".audit-entry");
+    const newest = await entries.first().textContent();
+    const count = await entries.count();
+    await page.evaluate(() => window.__slabTestReleaseFixtureCall?.());
+    await settle(page);
+    await expect(entries).toHaveCount(count);
+    await expect(entries.first()).toHaveText(newest ?? "");
     expect(errors).toEqual([]);
   });
 });

@@ -125,7 +125,8 @@ export const useStore = create<AppStore>((set, get) => {
       });
     } catch (error) {
       if (token !== pageRequest) return;
-      set({ loadingRows: false });
+      // The kept total counted the previous query, not this one.
+      set({ loadingRows: false, totalRows: null });
       if (isCancelledError(error)) return;
       // The grid owns this failure: a persistent inline bar with Retry is
       // clearer than a transient toast that competes with it. Keep the stable

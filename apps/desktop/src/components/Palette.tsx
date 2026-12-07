@@ -264,26 +264,31 @@ function paletteCommands(
             hint: "⌘N",
             run: () => state.beginCreate(),
           },
-          ...(undoState.can_undo
-            ? [
-                {
-                  id: "undo",
-                  label: "Undo last change",
-                  hint: "⌘Z",
-                  run: () => void state.undo(),
-                },
-              ]
-            : []),
-          ...(undoState.can_redo
-            ? [
-                {
-                  id: "redo",
-                  label: "Redo last change",
-                  hint: "⇧⌘Z",
-                  run: () => void state.redo(),
-                },
-              ]
-            : []),
+        ]
+      : []),
+    // History outlives the tables: undoing the first table leaves none.
+    ...(undoState.can_undo
+      ? [
+          {
+            id: "undo",
+            label: "Undo last change",
+            hint: "⌘Z",
+            run: () => void state.undo(),
+          },
+        ]
+      : []),
+    ...(undoState.can_redo
+      ? [
+          {
+            id: "redo",
+            label: "Redo last change",
+            hint: "⇧⌘Z",
+            run: () => void state.redo(),
+          },
+        ]
+      : []),
+    ...(hasTables
+      ? [
           {
             id: "import",
             label: "Import CSV or JSON",
