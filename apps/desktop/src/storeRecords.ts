@@ -126,9 +126,9 @@ export function recordActions({
     },
 
     jumpToRecord: async (table, id) => {
-      if (get().activeTable !== table) {
-        await get().selectTable(table);
-      }
+      // selectTable also brings an already-active table back to Table view,
+      // the only view that renders the record inspector.
+      await get().selectTable(table);
       await get().selectRow(id);
     },
 
@@ -156,7 +156,9 @@ export function recordActions({
 
     beginCreate: () => {
       inspectorRequest.token += 1;
+      // The draft lives in the record inspector, which only Table view renders.
       set({
+        view: "table",
         creating: true,
         selectedId: null,
         bundle: null,

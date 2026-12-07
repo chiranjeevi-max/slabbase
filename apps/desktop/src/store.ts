@@ -1,4 +1,4 @@
-import { layoutFor, workspaceActions } from "./storeWorkspace";
+import { firstEditableColumn, layoutFor, workspaceActions } from "./storeWorkspace";
 import { schemaActions } from "./storeSchema";
 import { recordActions } from "./storeRecords";
 import { create } from "zustand";
@@ -39,6 +39,18 @@ function describeError(error: unknown): { message: string; code?: string } {
   if (error instanceof SlabError) return { message: error.message, code: error.code };
   if (error instanceof Error) return { message: error.message };
   return { message: "Unexpected failure" };
+}
+
+// Filtered counts come only from the page. Table metadata counts every row,
+// so it stands in only for an unfiltered view. Null means the applied filter
+// has no count yet: the loaded rows may still belong to the previous query.
+export function rowTotal(state: AppStore): number | null {
+  if (state.totalRows !== null) return state.totalRows;
+  if (state.filters.length > 0) return null;
+  return (
+    state.info?.tables.find((table) => table.name === state.activeTable)?.rowCount ??
+    state.rows.length
+  );
 }
 
 export function errorText(error: unknown): string {
@@ -82,13 +94,15 @@ export const useStore = create<AppStore>((set, get) => {
         rows: [],
         hasMore: false,
         nextCursor: null,
+        totalRows: null,
         elapsedMs: 0,
         loadingRows: false,
+        pageError: null,
       });
       return;
     }
     const token = ++pageRequest;
-    set({ loadingRows: true });
+    set({ loadingRows: true, pageError: null });
     try {
       const query: PageQuery = {
         table: state.activeTable,
@@ -104,15 +118,20 @@ export const useStore = create<AppStore>((set, get) => {
         rows: frameRecords(page),
         nextCursor: page.next_cursor,
         hasMore: page.next_cursor !== null,
+        totalRows: page.total_rows,
         elapsedMs: page.elapsed_ms,
         indexHint: page.index_hint,
         loadingRows: false,
+        pageError: null,
       });
     } catch (error) {
       if (token !== pageRequest) return;
       set({ loadingRows: false });
       if (isCancelledError(error)) return;
-      notifyError(error);
+      // The grid owns this failure: a persistent inline bar with Retry is
+      // clearer than a transient toast that competes with it. Keep the stable
+      // error code out of the sentence; the UI reports the cause in plain text.
+      set({ pageError: describeError(error).message });
     }
   };
 
@@ -136,6 +155,7 @@ export const useStore = create<AppStore>((set, get) => {
     resolvedTheme: resolveTheme(initialAppearance.theme),
     appearanceOpen: false,
     formStatus: null,
+    formDrafts: {},
     toast: null,
 
     activeTable: null,
@@ -145,8 +165,10 @@ export const useStore = create<AppStore>((set, get) => {
     rows: [],
     nextCursor: null,
     hasMore: false,
+    totalRows: null,
     elapsedMs: 0,
     loadingRows: false,
+    pageError: null,
     sort: [],
     filters: [],
     filterColumn: "id",
@@ -170,6 +192,7 @@ export const useStore = create<AppStore>((set, get) => {
     printOpen: false,
     auditOpen: false,
     audit: [],
+    auditHasMore: false,
     saveTick: 0,
     historyTick: 0,
     integrity: "ok",
@@ -192,9 +215,13 @@ export const useStore = create<AppStore>((set, get) => {
 
     selectTable: async (table) => {
       const state = get();
-      if (state.activeTable === table) return;
+      if (state.activeTable === table) {
+        // Choosing the open table from Form or Schema view still means "show
+        // its records"; keep the grid state and only switch the view.
+        if (state.view !== "table") get().setView("table");
+        return;
+      }
       inspectorRequest.token += 1;
-      const definition = state.schema?.tables.find((candidate) => candidate.name === table);
       set({
         activeTable: table,
         activeLayoutId: layoutFor(state.schema, table)?.id ?? null,
@@ -205,12 +232,14 @@ export const useStore = create<AppStore>((set, get) => {
         rows: [],
         nextCursor: null,
         hasMore: true,
+        totalRows: null,
         loadingRows: false,
+        pageError: null,
         sort: [],
         filters: [],
         filterText: "",
         indexHint: null,
-        filterColumn: definition?.columns[0]?.name ?? "id",
+        filterColumn: firstEditableColumn(state.schema, table),
         view: "table",
         inspectorOpen: false,
         historyOpen: false,
@@ -259,16 +288,18 @@ export const useStore = create<AppStore>((set, get) => {
             {
               column: state.filterColumn,
               op: "contains",
-              value: { Text: text },
+              // The box may hold stray spaces; match what the user means.
+              value: { Text: text.trim() },
             },
           ]
         : [];
-      set({ filters, filterText: text });
+      // The kept total counted the previous filter.
+      set({ filters, filterText: text, totalRows: null });
       await get().loadFirstPage();
     },
 
     clearFilter: async () => {
-      set({ filters: [], filterText: "" });
+      set({ filters: [], filterText: "", totalRows: null });
       await get().loadFirstPage();
     },
 
@@ -302,7 +333,7 @@ export const useStore = create<AppStore>((set, get) => {
         filters: state.filters,
         search: null,
       };
-      set({ loadingRows: true });
+      set({ loadingRows: true, pageError: null });
       try {
         const page = await api.pageRows(query);
         if (token !== pageRequest) return;
@@ -313,7 +344,10 @@ export const useStore = create<AppStore>((set, get) => {
             rows: [...current.rows, ...appended],
             nextCursor: page.next_cursor,
             hasMore: page.next_cursor !== null,
+            // Storage counts matches on the first page only.
+            totalRows: page.total_rows ?? current.totalRows,
             loadingRows: false,
+            pageError: null,
             elapsedMs: page.elapsed_ms,
             indexHint: page.index_hint ?? current.indexHint,
           };
@@ -322,7 +356,7 @@ export const useStore = create<AppStore>((set, get) => {
         if (token !== pageRequest) return;
         set({ loadingRows: false });
         if (isCancelledError(error)) return;
-        notifyError(error);
+        set({ pageError: describeError(error).message });
       }
     },
 

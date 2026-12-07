@@ -9,9 +9,11 @@ const FOCUSABLE = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
+// Tab stops only: an element with tabindex="-1" (a listbox option, a menu
+// item) is focusable but never reached by Tab, so it cannot anchor the wrap.
 function focusables(node: HTMLElement): HTMLElement[] {
   return Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (element) => element.getClientRects().length > 0,
+    (element) => element.tabIndex >= 0 && element.getClientRects().length > 0,
   );
 }
 
@@ -69,4 +71,79 @@ export function useFocusTrap(
       document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open, active, ref]);
+}
+
+/**
+ * Keyboard model for a toolbar menu button: focus the first item on open,
+ * move with the arrow keys, Home, and End, close on Tab, and close on Escape
+ * with focus returned to the opener. Escape is handled in the capture phase
+ * so the app-level Escape chain never closes the layer underneath as well.
+ * Focus follows the pointer, so the arrow keys continue from the hovered row.
+ */
+export function useMenuKeyboard(
+  open: boolean,
+  menuRef: RefObject<HTMLElement | null>,
+  openerRef: RefObject<HTMLElement | null>,
+  close: () => void,
+): void {
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  useEffect(() => {
+    if (!open) return;
+    const items = () =>
+      Array.from(
+        menuRef.current?.querySelectorAll<HTMLElement>(
+          "[role='menuitem']:not(:disabled)",
+        ) ?? [],
+      );
+    const frame = window.requestAnimationFrame(() => items()[0]?.focus());
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const menu = menuRef.current;
+      const owned =
+        Boolean(menu?.contains(document.activeElement)) ||
+        document.activeElement === openerRef.current;
+      if (event.key === "Escape") {
+        // A dialog opened over the menu (the palette) owns this Escape.
+        if (!owned) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeRef.current();
+        openerRef.current?.focus();
+        return;
+      }
+      if (!menu?.contains(document.activeElement)) return;
+      if (event.key === "Tab") {
+        closeRef.current();
+        return;
+      }
+      const list = items();
+      if (list.length === 0) return;
+      const current = list.indexOf(document.activeElement as HTMLElement);
+      let next: number;
+      if (event.key === "ArrowDown") next = (current + 1) % list.length;
+      else if (event.key === "ArrowUp") next = (current - 1 + list.length) % list.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = list.length - 1;
+      else return;
+      event.preventDefault();
+      list[next]?.focus();
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      const item = (event.target as Element | null)?.closest<HTMLElement>("[role='menuitem']");
+      if (item && menuRef.current?.contains(item) && document.activeElement !== item) {
+        item.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointermove", onPointerMove);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointermove", onPointerMove);
+    };
+  }, [open, menuRef, openerRef]);
 }

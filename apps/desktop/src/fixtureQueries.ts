@@ -104,15 +104,33 @@ export function pageOf(
   const columns =
     definition?.columns.map((column) => column.name) ??
     Object.keys(rows[0]?.values ?? {});
+  // The fixture applies filters and sorts in memory, then pages by the
+  // position of the cursor row. That is enough to exercise the virtualizer
+  // and the keyset cursor path without a real database.
+  const offset = query.cursor
+    ? rows.findIndex((row) => row.id === query.cursor?.row_id) + 1
+    : 0;
+  const start = offset > 0 ? offset : 0;
+  const page = rows.slice(start, start + query.limit);
+  const last = page[page.length - 1];
+  const hasMore = start + page.length < rows.length && last !== undefined;
   return {
     columns,
-    rows: rows.slice(0, query.limit).map((row) => ({
+    rows: page.map((row) => ({
       id: row.id,
       values: columns.map((column) => row.values[column] ?? "Null"),
     })),
-    next_cursor: null,
+    next_cursor:
+      hasMore && last
+        ? { column: "id", value: { Integer: last.id }, row_id: last.id }
+        : null,
     elapsed_ms: 0.8,
-    total_rows: rows.length,
+    // Storage counts matches only on the first page of a filtered or
+    // searched query; the caller keeps that count while it pages.
+    total_rows:
+      !query.cursor && (query.filters.length > 0 || Boolean(query.search?.trim()))
+        ? rows.length
+        : null,
     index_hint: indexHintFor(state, table, query.sort, query.filters),
   };
 }

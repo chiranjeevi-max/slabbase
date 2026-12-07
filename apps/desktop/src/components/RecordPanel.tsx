@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { Column, LayoutItem, Table, Value } from "../bindings";
 import { useStore } from "../store";
 import {
@@ -35,6 +35,17 @@ export function RecordPanel({
   const closeHistory = useStore((state) => state.closeHistory);
   const restoreRevision = useStore((state) => state.restoreRevision);
   const [pulse, setPulse] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">(
+    "idle",
+  );
+  // Unsaved values by column, so one field's success never hides another's
+  // failure; the latest attempt per column, so a late result from an older
+  // commit cannot overwrite the newer one's state; and the columns whose
+  // latest attempt is still in flight. Attempt numbers outlive a selection
+  // change, so a save from before it can never match one started after.
+  const failedEdits = useRef(new Map<string, Value>());
+  const latestCommit = useRef(new Map<string, number>());
+  const pendingCommits = useRef(new Set<string>());
   const panelStyle = { "--inspector-w": `${width}px` } as CSSProperties;
 
   const table = schema?.tables.find((candidate) => candidate.name === activeTable);
@@ -44,6 +55,14 @@ export function RecordPanel({
     const timer = window.setTimeout(() => setPulse(null), 480);
     return () => window.clearTimeout(timer);
   }, [pulse]);
+
+  useEffect(() => {
+    // A save state belongs to one record. Selecting another record starts a
+    // fresh state; a successful save stays visible until the next edit.
+    setSaveStatus("idle");
+    failedEdits.current.clear();
+    pendingCommits.current.clear();
+  }, [selectedId, table?.name]);
 
   if (!table) {
     return (
@@ -92,10 +111,31 @@ export function RecordPanel({
     ) {
       return false;
     }
+    setSaveStatus("saving");
+    const attempt = (latestCommit.current.get(column) ?? 0) + 1;
+    latestCommit.current.set(column, attempt);
+    // This value supersedes the column's earlier failure; Retry must never
+    // replay the older value over it.
+    failedEdits.current.delete(column);
+    pendingCommits.current.add(column);
     const ok = await useStore
       .getState()
       .updateCell(table.name, selectedId, column, value);
+    const current = useStore.getState();
+    if (current.selectedId !== selectedId || current.activeTable !== table.name) {
+      return false;
+    }
+    if (latestCommit.current.get(column) !== attempt) return ok;
+    pendingCommits.current.delete(column);
     if (ok) setPulse(column);
+    else failedEdits.current.set(column, value);
+    setSaveStatus(
+      failedEdits.current.size > 0
+        ? "error"
+        : pendingCommits.current.size > 0
+          ? "saving"
+          : "saved",
+    );
     return ok;
   };
 
@@ -109,6 +149,35 @@ export function RecordPanel({
           </span>
           <h2>{recordTitle(table, bundle.record)}</h2>
         </div>
+        <span
+          className={`save-status ${saveStatus}`}
+          role="status"
+          aria-live="polite"
+        >
+          {saveStatus === "saving" && "Saving…"}
+          {saveStatus === "saved" && (
+            <>
+              <Icon name="check" size={11} strokeWidth={1.8} />
+              Saved
+            </>
+          )}
+          {saveStatus === "error" && (
+            <>
+              Not saved
+              <button
+                type="button"
+                className="save-retry"
+                onClick={() => {
+                  for (const [column, value] of [...failedEdits.current]) {
+                    void commit(column, value);
+                  }
+                }}
+              >
+                Retry
+              </button>
+            </>
+          )}
+        </span>
         <div className="record-header-actions">
           <button
             type="button"
@@ -324,6 +393,7 @@ function DraftRecord({
     return initial;
   });
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const panelStyle = { "--inspector-w": `${width}px` } as CSSProperties;
   const columns = table.columns.filter((column) => !isComputedColumn(column));
   const fullWidth = draftFullWidth(columns);
@@ -337,8 +407,10 @@ function DraftRecord({
 
   const save = async () => {
     setSaving(true);
-    await useStore.getState().insertRecord(values);
+    setSaveFailed(false);
+    const ok = await useStore.getState().insertRecord(values);
     setSaving(false);
+    if (!ok) setSaveFailed(true);
   };
 
   return (
@@ -385,10 +457,12 @@ function DraftRecord({
         >
           Cancel
         </button>
-        <span className="draft-required">
+        <span className="draft-required" role="status">
           {missing.length > 0
             ? `Required: ${missing.map((column) => column.name).join(", ")}`
-            : ""}
+            : saveFailed
+              ? "Couldn't create record. Try again."
+              : ""}
         </span>
         <button
           type="button"

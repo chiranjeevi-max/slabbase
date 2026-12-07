@@ -32,6 +32,7 @@ export function SchemaManage({ schema, activeTable, onTableSelected }: SchemaMan
   useEffect(() => {
     setTableName(activeTable);
     setRenames({});
+    setProblem(null);
     if (!activeTable) {
       setIndexes([]);
       return;
@@ -128,24 +129,13 @@ export function SchemaManage({ schema, activeTable, onTableSelected }: SchemaMan
         </div>
       )}
       <div className="manage-header">
-        <select
-          className="select manage-table-select"
-          value={activeTable}
-          aria-label="Managed table"
-          onChange={(event) => onTableSelected(event.target.value)}
-        >
-          {schema.tables.map((candidate) => (
-            <option key={candidate.name} value={candidate.name}>
-              {candidate.name}
-            </option>
-          ))}
-        </select>
         <input
-          className="field-input"
+          className="manage-title-input"
           value={tableName}
           aria-label="Table name"
           onChange={(event) => setTableName(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Enter") void onRenameTable();
           }}
         />
@@ -159,11 +149,11 @@ export function SchemaManage({ schema, activeTable, onTableSelected }: SchemaMan
         </button>
         <button
           type="button"
-          className="button danger-ghost compact"
+          className="button quiet-danger compact"
           disabled={busy}
           onClick={() => void onDropTable()}
         >
-          Drop Table
+          Delete Table…
         </button>
       </div>
 
@@ -206,7 +196,13 @@ function ManagedColumns({
     <div className="manage-section">
       <div className="manage-section-head">
         <span>Columns</span>
-        <span className="manage-count">{columns.length}</span>
+      </div>
+      <div className="manage-column-head" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+        <span>Index</span>
+        <span />
       </div>
       <div className="manage-grid">
         {columns.map((column) => {
@@ -224,6 +220,7 @@ function ManagedColumns({
                 }
                 onBlur={() => void onRename(column)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === "Enter") {
                     event.currentTarget.blur();
                   }
@@ -238,17 +235,17 @@ function ManagedColumns({
               <label className="inline-check" title="Single-column SQLite index">
                 <input
                   type="checkbox"
+                  aria-label={`Index ${column.name}`}
                   checked={indexed}
                   disabled={busy || isComputedColumn(column)}
                   onChange={(event) => void onToggleIndex(column, event.target.checked)}
                 />
-                Index
               </label>
               <button
                 type="button"
                 className="icon-control micro danger"
-                title={`Drop ${column.name}`}
-                aria-label={`Drop ${column.name}`}
+                title={`Delete column ${column.name}`}
+                aria-label={`Delete column ${column.name}`}
                 disabled={busy}
                 onClick={() => void onDrop(column)}
               >
@@ -271,9 +268,8 @@ function ManagedRelations({ relations, busy, onDrop }: {
     <div className="manage-relations">
       <div className="manage-section-head">
         <span>Relations</span>
-        <span className="manage-count">{relations.length}</span>
       </div>
-      {relations.length === 0 && <p className="manage-empty-line">No relations</p>}
+      {relations.length === 0 && <p className="manage-empty-line">No relations yet</p>}
       {relations.map((relation) => (
         <div className="manage-relation-row" key={relation.id}>
           <span className="relation-path">
@@ -284,11 +280,12 @@ function ManagedRelations({ relations, busy, onDrop }: {
           <span className="relation-name">{relation.name}</span>
           <button
             type="button"
-            className="text-button danger-text"
+            className="text-button quiet-danger"
+            aria-label={`Delete relation ${relation.name}`}
             disabled={busy}
             onClick={() => void onDrop(relation.name)}
           >
-            Drop
+            Delete…
           </button>
         </div>
       ))}

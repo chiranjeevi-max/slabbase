@@ -13,7 +13,7 @@ interface Command {
   run: () => void;
 }
 
-export function Palette() {
+export function Palette({ showTableNavigation }: { showTableNavigation: boolean }) {
   const open = useStore((state) => state.paletteOpen);
   const setOpen = useStore((state) => state.setPaletteOpen);
   const notify = useStore((state) => state.notify);
@@ -21,6 +21,7 @@ export function Palette() {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [index, setIndex] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const activeRowRef = useRef<HTMLButtonElement>(null);
   const presence = usePresence(open, 110);
   useFocusTrap(open, dialogRef, presence.mounted);
 
@@ -59,7 +60,17 @@ export function Palette() {
     };
   }, [query, open, notify]);
 
-  const commands = useMemo(paletteCommands, []);
+  const schema = useStore((state) => state.schema);
+  const activeTable = useStore((state) => state.activeTable);
+  const undoState = useStore((state) => state.undoState);
+  const commands = useMemo(
+    () => paletteCommands(schema, activeTable, undoState, showTableNavigation),
+    [schema, activeTable, undoState, showTableNavigation],
+  );
+
+  useEffect(() => {
+    activeRowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [index]);
 
   if (!presence.mounted) return null;
 
@@ -67,6 +78,9 @@ export function Palette() {
     command.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const total = filtered.length + hits.length;
+  // Search results arrive after the query changes, so a kept index can point
+  // past the new list. Clamp it rather than reset the user's place.
+  const active = Math.min(index, Math.max(total - 1, 0));
 
   const choose = (position: number) => {
     if (position < filtered.length) {
@@ -104,58 +118,91 @@ export function Palette() {
           <input
             autoFocus
             value={query}
+            role="combobox"
             aria-label="Search records and commands"
+            aria-expanded={total > 0}
+            aria-controls="palette-results"
+            aria-autocomplete="list"
+            aria-activedescendant={total > 0 ? `palette-option-${active}` : undefined}
             placeholder="Search records or run a command…"
             onChange={(event) => {
               setQuery(event.target.value);
               setIndex(0);
             }}
             onKeyDown={(event) => {
+              // WebKit delivers the composition-committing Enter after
+              // compositionend, with keyCode 229 and isComposing already false.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Escape") {
+                // The window handler closes one layer per Escape; without this
+                // it would see the palette already closed and close the next.
+                event.stopPropagation();
                 setOpen(false);
               } else if (event.key === "ArrowDown") {
                 event.preventDefault();
-                setIndex((current) => (total === 0 ? 0 : (current + 1) % total));
+                setIndex(total === 0 ? 0 : (active + 1) % total);
               } else if (event.key === "ArrowUp") {
                 event.preventDefault();
-                setIndex((current) => (total === 0 ? 0 : (current - 1 + total) % total));
+                setIndex(total === 0 ? 0 : (active - 1 + total) % total);
               } else if (event.key === "Enter") {
                 event.preventDefault();
-                choose(index);
+                choose(active);
               }
             }}
           />
           <span className="palette-esc">esc</span>
         </div>
-        <div className="palette-results">
+        <span className="sr-only" role="status">
+          {total === 0 ? "No results" : `${total} ${total === 1 ? "result" : "results"}`}
+        </span>
+        <div
+          className="palette-results"
+          id="palette-results"
+          role={total > 0 ? "listbox" : undefined}
+          aria-label={total > 0 ? "Results" : undefined}
+        >
           {filtered.length > 0 && (
-            <>
-              <span className="palette-group">Commands</span>
+            <div role="group" aria-labelledby="palette-group-commands">
+              <span className="palette-group" id="palette-group-commands">
+                Commands
+              </span>
               {filtered.map((command, position) => (
                 <button
                   type="button"
                   key={command.id}
-                  className={`palette-row ${index === position ? "active" : ""}`}
-                  onMouseEnter={() => setIndex(position)}
+                  id={`palette-option-${position}`}
+                  role="option"
+                  aria-selected={active === position}
+                  tabIndex={-1}
+                  ref={active === position ? activeRowRef : null}
+                  className={`palette-row ${active === position ? "active" : ""}`}
+                  onMouseMove={() => setIndex(position)}
                   onClick={() => choose(position)}
                 >
                   <span>{command.label}</span>
                   <kbd>{command.hint}</kbd>
                 </button>
               ))}
-            </>
+            </div>
           )}
           {hits.length > 0 && (
-            <>
-              <span className="palette-group">Records</span>
+            <div role="group" aria-labelledby="palette-group-records">
+              <span className="palette-group" id="palette-group-records">
+                Records
+              </span>
               {hits.map((hit, hitIndex) => {
                 const position = filtered.length + hitIndex;
                 return (
                   <button
                     type="button"
                     key={`${hit.table}-${hit.row_id}`}
-                    className={`palette-row ${index === position ? "active" : ""}`}
-                    onMouseEnter={() => setIndex(position)}
+                    id={`palette-option-${position}`}
+                    role="option"
+                    aria-selected={active === position}
+                    tabIndex={-1}
+                    ref={active === position ? activeRowRef : null}
+                    className={`palette-row ${active === position ? "active" : ""}`}
+                    onMouseMove={() => setIndex(position)}
                     onClick={() => choose(position)}
                   >
                     <span className="hit-table">{hit.table}</span>
@@ -166,12 +213,13 @@ export function Palette() {
                   </button>
                 );
               })}
-            </>
+            </div>
           )}
           {total === 0 && (
             <div className="palette-empty">
               <Icon name="search" size={18} />
               <p>No records or commands match “{query}”.</p>
+              <span>Try a table name, a column, or a value in a record.</span>
             </div>
           )}
         </div>
@@ -189,44 +237,96 @@ export function Palette() {
   );
 }
 
-function paletteCommands(): Command[] {
+function paletteCommands(
+  schema: ReturnType<typeof useStore.getState>["schema"],
+  activeTable: string | null,
+  undoState: ReturnType<typeof useStore.getState>["undoState"],
+  showTableNavigation: boolean,
+): Command[] {
   const state = useStore.getState();
+  const tables = showTableNavigation
+    ? (schema?.tables ?? []).map((table) => ({
+        id: `go-${table.name}`,
+        label: `Go to ${table.name}`,
+        hint: table.name === activeTable ? "current" : "",
+        run: () => {
+          void state.selectTable(table.name);
+        },
+      }))
+    : [];
+  const hasTables = (schema?.tables.length ?? 0) > 0;
   return [
-    {
-      id: "new-record",
-      label: "New record",
-      hint: "⌘N",
-      run: () => state.beginCreate(),
-    },
-    {
-      id: "import",
-      label: "Import CSV or JSON",
-      hint: "⇧⌘I",
-      run: () => state.setImportOpen(true),
-    },
-    {
-      id: "print",
-      label: "Print or export PDF",
-      hint: "⌘P",
-      run: () => state.setPrintOpen(true),
-    },
-    {
-      id: "form",
-      label: "Open Form Studio",
-      hint: "",
-      run: () => state.setView("form"),
-    },
+    ...(hasTables
+      ? [
+          {
+            id: "new-record",
+            label: "New record",
+            hint: "⌘N",
+            run: () => state.beginCreate(),
+          },
+        ]
+      : []),
+    // History outlives the tables: undoing the first table leaves none.
+    ...(undoState.can_undo
+      ? [
+          {
+            id: "undo",
+            label: "Undo last change",
+            hint: "⌘Z",
+            run: () => void state.undo(),
+          },
+        ]
+      : []),
+    ...(undoState.can_redo
+      ? [
+          {
+            id: "redo",
+            label: "Redo last change",
+            hint: "⇧⌘Z",
+            run: () => void state.redo(),
+          },
+        ]
+      : []),
+    ...(hasTables
+      ? [
+          {
+            id: "import",
+            label: "Import CSV or JSON",
+            hint: "⇧⌘I",
+            run: () => state.setImportOpen(true),
+          },
+          {
+            id: "print",
+            label: "Print or export PDF",
+            hint: "⌘P",
+            run: () => state.setPrintOpen(true),
+          },
+          {
+            id: "form",
+            label: "Open Form Studio",
+            hint: "",
+            run: () => state.setView("form"),
+          },
+          {
+            id: "inspector",
+            label: "Toggle Inspector",
+            hint: "",
+            run: () => state.toggleInspector(),
+          },
+        ]
+      : [
+          {
+            id: "load-sample",
+            label: "Load sample workspace",
+            hint: "",
+            run: () => void state.loadSample(),
+          },
+        ]),
     {
       id: "schema",
       label: "Open Relations & Schema",
       hint: "",
       run: () => state.setView("schema"),
-    },
-    {
-      id: "inspector",
-      label: "Toggle Inspector",
-      hint: "",
-      run: () => state.toggleInspector(),
     },
     {
       id: "audit",
@@ -240,12 +340,27 @@ function paletteCommands(): Command[] {
       hint: "",
       run: () => state.openSchema("table"),
     },
-    {
-      id: "new-relation",
-      label: "New relation",
-      hint: "",
-      run: () => state.openSchema("relation"),
-    },
+    ...(hasTables
+      ? [
+          {
+            id: "new-relation",
+            label: "New relation",
+            hint: "",
+            run: () => state.openSchema("relation"),
+          },
+        ]
+      : []),
+    ...(activeTable && hasTables
+      ? [
+          {
+            id: "new-column",
+            label: `Add column to ${activeTable}`,
+            hint: "",
+            run: () => state.openSchema("column", activeTable),
+          },
+        ]
+      : []),
+    ...tables,
     {
       id: "appearance",
       label: "Appearance…",

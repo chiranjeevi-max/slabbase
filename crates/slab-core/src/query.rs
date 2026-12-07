@@ -146,7 +146,8 @@ pub struct Page {
     pub next_cursor: Option<Cursor>,
     /// Time spent in storage, in milliseconds.
     pub elapsed_ms: f64,
-    /// Total rows matching filters, when the caller requested it.
+    /// Rows matching the filters or search, on the first page of a filtered
+    /// query. Continuation and unfiltered pages leave it empty.
     pub total_rows: Option<u64>,
     /// Optional advisor result for an unindexed sort or filter.
     pub index_hint: Option<IndexHint>,
@@ -210,7 +211,8 @@ pub struct PageFrame {
     pub next_cursor: Option<Cursor>,
     /// Time spent in storage, in milliseconds.
     pub elapsed_ms: f64,
-    /// Total rows matching filters, when requested.
+    /// Rows matching the filters or search, on the first page of a filtered
+    /// query. Continuation and unfiltered pages leave it empty.
     pub total_rows: Option<u64>,
     /// Optional advisor result for an unindexed sort or filter.
     pub index_hint: Option<IndexHint>,

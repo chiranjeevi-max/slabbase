@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Layout, LayoutItem, Table } from "../bindings";
 import { useStore } from "../store";
+import { confirmDestructive } from "../native";
 import { newItemId } from "../types";
 import { Icon } from "./Icons";
 import { ItemInspector, StudioItem } from "./StudioItem";
@@ -52,7 +53,7 @@ function StudioEditor({
 }) {
   const {
     schema, inspectorOpen, update, selectedId, setSelectedId, startForm, save, saving,
-    setDragItem, relations, portalRelation, setPortalRelation,
+    dirty, setDragItem, relations, portalRelation, setPortalRelation, chooseLayout,
   } = state;
   const selected = layout.items.find((item) => item.id === selectedId) ?? null;
 
@@ -83,13 +84,18 @@ function StudioEditor({
             aria-label="Form name"
             onChange={(event) => update({ ...layout, name: event.target.value })}
           />
+          {dirty && (
+            <span className="studio-dirty" role="status">
+              Unsaved
+            </span>
+          )}
         </div>
         <div className="studio-actions">
           <select
             className="select toolbar-select"
             value={layout.id}
             aria-label="Form layout"
-            onChange={(event) => useStore.getState().selectLayout(event.target.value)}
+            onChange={(event) => chooseLayout(event.target.value)}
           >
             {schema?.layouts
               .filter((candidate) => candidate.table === table.name)
@@ -158,24 +164,9 @@ function StudioEditor({
               />
             ) : (
               <div className="inspector-body">
-                <span className="palette-heading">Form</span>
-                <div className="inspector-readout">
-                  <span>Layout</span>
-                  <span>{layout.name || "Unsaved"}</span>
-                </div>
-                <div className="inspector-readout">
-                  <span>Grid</span>
-                  <span>{layout.grid.columns} columns</span>
-                </div>
-                <div className="inspector-readout">
-                  <span>Row Height</span>
-                  <span>{ROW_HEIGHT} px</span>
-                </div>
-                <div className="inspector-readout">
-                  <span>Items</span>
-                  <span>{layout.items.length}</span>
-                </div>
-                <p className="inspector-hint">Select an item to adjust its grid position.</p>
+                <p className="inspector-hint">
+                  Select an item on the canvas to adjust its position.
+                </p>
               </div>
             )}
           </aside>
@@ -184,6 +175,30 @@ function StudioEditor({
     </div>
   );
 
+}
+
+// Bumped when New Form or a confirmed discard replaces a key's draft, so a save
+// that finishes later never hands its id to an unrelated draft.
+const draftEpochs = new Map<string, number>();
+
+// Drafts outlive the editor. When a save lands, the draft it came from takes
+// the saved id, even if the user has left Form view, so the next save
+// updates that layout instead of creating another. Returns the moved draft
+// when the user kept editing during the save.
+function settleDraft(draftKey: string, snapshot: Layout, saved: Layout): Layout | undefined {
+  let moved: Layout | undefined;
+  useStore.setState((state) => {
+    const draft = state.formDrafts[draftKey];
+    if (!draft) return {};
+    const formDrafts = { ...state.formDrafts };
+    delete formDrafts[draftKey];
+    if (draft !== snapshot) {
+      moved = { ...draft, id: saved.id, updated_at: saved.updated_at };
+      formDrafts[`${saved.table}|${saved.id}`] = moved;
+    }
+    return { formDrafts };
+  });
+  return moved;
 }
 
 function useStudioState() {
@@ -198,6 +213,7 @@ function useStudioState() {
   const [snap, setSnap] = useState<GridRect | null>(null);
   const [dragItem, setCurrentDragItem] = useState<StudioItemSource | null>(null);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [guide, setGuide] = useState<GridRect | null>(null);
   const layoutRef = useRef<Layout | null>(null);
   const loadedLayout = useRef<{ key: string; updatedAt: number } | null>(null);
@@ -221,38 +237,119 @@ function useStudioState() {
     setSnap(null);
   };
 
+  // The draft also lives in the store so leaving Form view, switching tables,
+  // or dropping below the compact width does not lose it with this component.
+  const storeDraft = (draftKey: string, draft: Layout | null) => {
+    useStore.setState((state) => {
+      const formDrafts = { ...state.formDrafts };
+      if (draft) formDrafts[draftKey] = draft;
+      else delete formDrafts[draftKey];
+      return { formDrafts };
+    });
+  };
+
   const update = (next: Layout) => {
     dirtyRef.current = true;
+    setDirty(true);
     setLayout(next);
+    storeDraft(key, next);
+  };
+
+  const loadSaved = (existing: Layout | null, updatedAt: number) => {
+    setLayout(existing);
+    setSelectedId(null);
+    setCurrentDragItem(null);
+    setSnap(null);
+    setGuide(null);
+    setPortalRelation(relations[0]?.name ?? "");
+    loadedLayout.current = { key, updatedAt };
+    dirtyRef.current = false;
+    setDirty(false);
+    pendingSave.current = null;
+  };
+
+  const chooseLayout = (id: string) => {
+    // A new form for a table that already has one keeps the saved layout's
+    // id as the active one, so picking it changes nothing in the store.
+    // Treat that pick as "go back to the saved form" and discard the draft.
+    if (id !== activeLayoutId || layoutRef.current?.id !== "") {
+      useStore.getState().selectLayout(id);
+      return;
+    }
+    void confirmDestructive(
+      "Discard the unsaved form and return to the saved one?",
+      "Discard Changes",
+      "Discard",
+    ).then((ok) => {
+      if (!ok) return;
+      draftEpochs.set(key, (draftEpochs.get(key) ?? 0) + 1);
+      storeDraft(key, null);
+      const existing = schema?.layouts.find((candidate) => candidate.id === id) ?? null;
+      loadSaved(existing, existing?.updated_at ?? -1);
+    });
   };
 
   const startForm = () => {
     if (!table) return;
-    pendingSave.current = null;
-    setSelectedId(null);
-    update(defaultLayout(table));
+    const begin = () => {
+      pendingSave.current = null;
+      draftEpochs.set(key, (draftEpochs.get(key) ?? 0) + 1);
+      setSelectedId(null);
+      update(defaultLayout(table));
+    };
+    if (!dirty) {
+      begin();
+      return;
+    }
+    void confirmDestructive(
+      "Discard the unsaved form changes and start a new form?",
+      "Discard Changes",
+      "Discard",
+    ).then((ok) => {
+      if (ok) begin();
+    });
   };
 
   const save = async () => {
     const snapshot = layoutRef.current;
     if (!snapshot) return;
+    const draftKey = key;
+    const epoch = draftEpochs.get(draftKey) ?? 0;
     pendingSave.current = snapshot;
     // Keep the live draft mounted through the metadata refresh inside saveLayout.
     dirtyRef.current = true;
     setSaving(true);
     const saved = await saveLayout(snapshot);
     setSaving(false);
+    const moved =
+      saved && (draftEpochs.get(draftKey) ?? 0) === epoch
+        ? settleDraft(draftKey, snapshot, saved)
+        : undefined;
     const current = useStore.getState();
     if (pendingSave.current !== snapshot || current.view !== "form"
-      || current.activeTable !== activeTable || current.activeLayoutId !== activeLayoutId) return;
+      || current.activeTable !== activeTable || current.activeLayoutId !== activeLayoutId) {
+      // The editor is gone, but the user picked no other form: the saved one
+      // is what Form view should open next.
+      if (saved && current.view !== "form" && current.activeTable === activeTable
+        && current.activeLayoutId === activeLayoutId
+        && (draftEpochs.get(draftKey) ?? 0) === epoch) {
+        useStore.setState({ activeLayoutId: saved.id });
+      }
+      return;
+    }
     pendingSave.current = null;
     const draft = layoutRef.current;
     if (!saved || !draft) return;
 
     const editedSinceSave = draft !== snapshot;
+    const savedKey = `${saved.table}|${saved.id}`;
+    const next = editedSinceSave
+      ? (moved ?? { ...draft, id: saved.id, updated_at: saved.updated_at })
+      : saved;
     dirtyRef.current = editedSinceSave;
-    loadedLayout.current = { key: `${saved.table}|${saved.id}`, updatedAt: saved.updated_at };
-    setLayout(editedSinceSave ? { ...draft, id: saved.id, updated_at: saved.updated_at } : saved);
+    setDirty(editedSinceSave);
+    loadedLayout.current = { key: savedKey, updatedAt: saved.updated_at };
+    setLayout(next);
     if (current.activeLayoutId !== saved.id) useStore.setState({ activeLayoutId: saved.id });
   };
 
@@ -277,15 +374,13 @@ function useStudioState() {
       );
       return;
     }
-    setLayout(existing ?? null);
-    setSelectedId(null);
-    setCurrentDragItem(null);
-    setSnap(null);
-    setGuide(null);
-    setPortalRelation(relations[0]?.name ?? "");
-    loadedLayout.current = { key, updatedAt };
-    dirtyRef.current = false;
-    pendingSave.current = null;
+    loadSaved(existing ?? null, updatedAt);
+    const draft = useStore.getState().formDrafts[key];
+    if (draft) {
+      setLayout(draft);
+      dirtyRef.current = true;
+      setDirty(true);
+    }
   }, [schema, activeTable, activeLayoutId, key, relations, setLayout]);
 
   useEffect(() => () => {
@@ -303,8 +398,8 @@ function useStudioState() {
 
   return {
     schema, inspectorOpen, layout, update, startForm, selectedId, setSelectedId,
-    snap, setSnap, dragItem, setDragItem, save, saving, guide, setGuide,
-    table, relations, portalRelation, setPortalRelation,
+    snap, setSnap, dragItem, setDragItem, save, saving, dirty, guide, setGuide,
+    table, relations, portalRelation, setPortalRelation, chooseLayout,
   };
 }
 

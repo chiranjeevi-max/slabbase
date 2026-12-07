@@ -18,11 +18,18 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 - Streaming CSV and JSON import with inference, preview, and strict row validation.
 - CSV, JSON, and SQL export; paginated HTML preview and vector PDF reports.
 - Native macOS shell with System/Light/Dark themes, Solid/Glass vibrancy, seven accents plus custom hex, and three densities.
+- A design system guide covering color, typography, spacing, components, and voice.
 - `cargo-auditable`-compatible release binaries and compact tuple-array IPC frames.
 - GitHub CI, CodeQL, Scorecard, nightly mutation testing, and a draft release pipeline with CycloneDX SBOMs and Sigstore attestations.
 
 ### Changed
 
+- Reworked the table, inspector, schema, form, palette, and compact-window surfaces. The grid header no longer repeats a text-type glyph, the schema manager uses one index header and neutral delete actions, and Form Studio shows an unsaved state.
+- Table filtering now applies as you type, reports the filtered match count, and shows loaded rows separately from the total.
+- The inspector reports a persistent save state and offers Retry after a failed save.
+- A 24px edge fade marks hidden grid columns, and the compact table menu returns focus to its trigger after Escape.
+- Control boundaries now meet 3:1 non-text contrast in both themes, and the type system uses one normalized 10/11/12/13/15/20/28 scale instead of ad-hoc sizes.
+- The command palette lists tables and undo/redo, scrolls the active row into view, and no longer moves the selection under a resting pointer.
 - The UI audit runs on the Chromium build pinned by `@playwright/test` instead of the runner's system Chrome, and macOS CI and release jobs run on `macos-26`.
 - Bump the workspace format to 2 for audit hash scheme 2; an older build refuses the file instead of verifying scheme-2 entries with the scheme-1 algorithm and reporting false tampering.
 - Version 1.0.0 is locked across `Cargo.toml`, `apps/desktop/package.json`, and `apps/desktop/src-tauri/tauri.conf.json`.
@@ -30,6 +37,29 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Report filtered table counts from the filtered page instead of the unfiltered table metadata, and distinguish `1 match` from `3 rows`.
+- Expose the virtualized table as an ARIA grid with row and column counts, sort state, row selection, and an active descendant.
+- Keep records on screen when a page read fails and offer an inline `Retry`; use one persistent error voice instead of a duplicate toast.
+- Remove dead ends in a zero-table workspace: table-only palette commands are absent, Forms points to table creation, and Relations & Schema has a real empty state.
+- Guard table filtering against IME composition and make the compact table menu dismiss on Escape while returning focus to its trigger.
+- Make the pressed grid cell the active cell, stop sort-header and scrollbar focus from selecting the first row, and clear the active cell when the sort changes.
+- Drop sort and filter state that names a dropped or renamed column, reset it when a schema change moves to another table, and never default the filter picker to a computed column; the grid no longer sticks on an error that Retry cannot clear.
+- Return to Table view when the active table, a palette record hit, or `⌘N` is chosen from Form or Schema view, and end a New Record draft when an undo removes its table.
+- Close only the command palette on Escape, ignore the Enter that commits an IME composition in the palette and schema name fields, and clear a schema error when another table is chosen.
+- Dismiss the previous workspace's overlays and integrity result on open and close, and remember a workspace as recent only after it opens.
+- Keep unsaved Form Studio drafts across view, table, and window-size changes, and ask before the layout picker discards a new form.
+- Reload the audit log after undo or redo, load older entries on request, and show `100+` while more remain.
+- Give the toolbar menus, view switcher, and command palette full keyboard models: focus moves into menus with arrow-key, Home, and End navigation and a native single highlight, the view switcher is one tab stop, and the palette is an ARIA combobox with a live result count.
+- Keep the filtered match count exact after the next page loads; storage now counts matches on the first filtered page.
+- Trim the filter text, keep a typed filter across a sort change, and keep the open record on a right-click.
+- Keep Retry for every failed inspector field, and drop a stale retry when a newer save of the same field succeeds.
+- Settle a first form save that lands after leaving Form view instead of saving the form twice.
+- Keep a closed audit log closed when undo reloads it, and keep older pages loading after new changes arrive.
+- Drive the width tiers from the effective width after app zoom, size the compact sheet in zoomed units, and keep the schema INDEX label above its checkboxes at narrow widths.
+- Keep the grid's active cell on its record when an undo or refresh moves it to another row, and list undo and redo in the palette when no tables remain.
+- Reopen Form view on a form whose first save landed in the background, and keep a discarded new form's late save from moving the saved form's edits.
+- Replace a field's failure when it saves again, keep `Saving…` while any save is pending, show `Filtering…` instead of the previous filter's count until the new page lands, move the active cell to the first visible row when its record is deleted or undone away, and ignore an older audit reload.
+- Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 - Keep the desktop shell inside the viewport when macOS classic scrollbars are active, and stabilize the macOS release timing and UI audit CI gates.
 - Round money multiplication and division once at the currency scale, widen decimal remainders before aligning, compare mixed-scale decimals exactly, and widen addition and subtraction before aligning so a representable mixed-scale sum is not rejected; `₹`/`$` totals no longer lose a cent to double rounding.
 - Reject a formula deeper than 128 levels or larger than 16 KiB before recursive consumers see it, drop the expression tree iteratively, and reject an over-limit stored formula at open before any migration so the file is left untouched.

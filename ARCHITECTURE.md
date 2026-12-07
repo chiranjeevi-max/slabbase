@@ -170,6 +170,8 @@ LIMIT :limit + 1
 
 The extra row determines `next_cursor` without a count query. `NULL` values sort last in both directions. No query materializes a full table.
 
+The first page of a filtered or searched query also runs one `COUNT(*)` over the same `WHERE` clause and returns it as `total_rows`. Continuation pages and unfiltered pages leave it empty; the caller keeps the first page's count, and an unfiltered view reads the row count from table metadata.
+
 Contains, starts-with, and ends-with filters match the displayed cell text, including `Yes` and `No` for Boolean values. SQLite folds ASCII case for these matches. Non-ASCII characters match case-sensitively.
 
 Child portals use the same keyset path through `PortalQuery` and `PortalPage`, filtered by the parent foreign key. The storage layer returns an exact child count; the desktop portal grid loads pages as the user scrolls and keeps only the loaded rows in memory.

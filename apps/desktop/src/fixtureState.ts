@@ -1,7 +1,7 @@
 import type { AuditEntry, IndexSpec, Record as SlabRecord, Schema, UndoState, WorkspaceInfoDto } from "./bindings";
 import { DESIGN_STUDIO_AUDIT, DESIGN_STUDIO_INFO, DESIGN_STUDIO_ROWS, DESIGN_STUDIO_SCHEMA } from "./fixtures/designStudio";
 
-export type FixtureMode = "full" | "empty" | "stress";
+export type FixtureMode = "full" | "empty" | "stress" | "bulk";
 
 interface FixtureSnapshot {
   schema: Schema;
@@ -160,6 +160,71 @@ function stressState(): FixtureState {
   };
 }
 
+function bulkSchema(): Schema {
+  const columns = [
+    ["Reference", "text"],
+    ["Description", "text"],
+    ["Status", "select"],
+    ["Amount", "currency"],
+    ["Due", "date"],
+  ] as const;
+  return {
+    tables: [
+      {
+        id: "t_ledger",
+        name: "Ledger",
+        columns: columns.map(([name, kind], position) => ({
+          id: `c_ledger_${position}`,
+          table: "Ledger",
+          name,
+          ty:
+            kind === "select"
+              ? { kind: "select" as const, options: ["Open", "Paid", "Overdue"] }
+              : kind === "currency"
+                ? { kind: "currency" as const, currency: "USD" }
+                : { kind: kind as "text" | "date" },
+          required: name === "Reference",
+          unique: false,
+          default: null,
+          position,
+        })),
+        created_at: 0,
+      },
+    ],
+    relations: [],
+    layouts: [],
+  };
+}
+
+function bulkState(): FixtureState {
+  const schema = bulkSchema();
+  const statuses = ["Open", "Paid", "Overdue"] as const;
+  const rows: Record<string, SlabRecord[]> = { Ledger: [] };
+  for (let index = 0; index < 10_000; index += 1) {
+    const long = index % 100 === 0 ? ` ${"x".repeat(400)}` : "";
+    rows["Ledger"]?.push({
+      id: index + 1,
+      values: {
+        Reference: { Text: `INV-${String(index + 1).padStart(5, "0")}` },
+        Description: {
+          Text: `Retainer for studio services, milestone ${index % 12 + 1}.${long}`,
+        },
+        Status: { Select: statuses[index % statuses.length] ?? "Open" },
+        Amount: {
+          Currency: { currency: "USD", amount: String(1_000 + index * 25) },
+        },
+        Due: { Date: `2026-${String(index % 12 + 1).padStart(2, "0")}-${String(index % 28 + 1).padStart(2, "0")}` },
+      },
+    });
+  }
+  return {
+    ...emptyState("Bulk"),
+    mode: "bulk",
+    schema,
+    rows,
+  };
+}
+
 export function snapshot(state: FixtureState): FixtureSnapshot {
   return structuredClone({
     schema: state.schema,
@@ -204,6 +269,9 @@ export function stateFor(initialMode: FixtureMode): FixtureState {
         break;
       case "stress":
         state = stressState();
+        break;
+      case "bulk":
+        state = bulkState();
         break;
     }
   }

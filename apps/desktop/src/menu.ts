@@ -40,7 +40,6 @@ export async function runMenuAction(
       });
       if (typeof path !== "string") return;
       const name = baseName(path).replace(/\.slab$/i, "") || "Untitled";
-      window.localStorage.setItem("slabbase.recent", path);
       await state.createWorkspace(path, name);
       return;
     }
@@ -50,7 +49,6 @@ export async function runMenuAction(
         filters: [{ name: "SlabBase workspace", extensions: ["slab"] }],
       });
       if (typeof path !== "string") return;
-      window.localStorage.setItem("slabbase.recent", path);
       await state.openWorkspace(path);
       return;
     }
@@ -60,9 +58,9 @@ export async function runMenuAction(
         filters: [{ name: "SlabBase workspace", extensions: ["slab"] }],
       });
       if (typeof path !== "string") return;
-      window.localStorage.setItem("slabbase.recent", path);
-      await state.createWorkspace(path, "Design Studio");
-      await useStore.getState().loadSample();
+      if (await state.createWorkspace(path, "Design Studio")) {
+        await useStore.getState().loadSample();
+      }
       return;
     }
     case "new-table":

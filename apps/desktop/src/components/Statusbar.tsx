@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "../store";
+import { rowTotal, useStore } from "../store";
 import { formatTimestamp } from "../types";
 import { Icon } from "./Icons";
 
@@ -144,13 +144,23 @@ function WorkspaceStatus() {
   const formStatus = useStore((state) => state.formStatus);
   const auditOpen = useStore((state) => state.auditOpen);
   const audit = useStore((state) => state.audit);
+  const auditHasMore = useStore((state) => state.auditHasMore);
   const rows = useStore((state) => state.rows);
+  const total = useStore(rowTotal);
+  const hasMore = useStore((state) => state.hasMore);
+  const filters = useStore((state) => state.filters);
+  const loadingRows = useStore((state) => state.loadingRows);
   const elapsedMs = useStore((state) => state.elapsedMs);
 
-  const count = activeTable
-    ? (info?.tables.find((table) => table.name === activeTable)?.rowCount ??
-      rows.length)
-    : 0;
+  const count = activeTable ? total : 0;
+  const countLabel =
+    count === null
+      ? loadingRows
+        ? "Filtering…"
+        : null
+      : filters.length > 0
+        ? `${count.toLocaleString()} ${count === 1 ? "match" : "matches"}`
+        : `${count.toLocaleString()} ${count === 1 ? "row" : "rows"}`;
   const showLatency = rows.length > 0 && elapsedMs > 0;
   const formLayout =
     schema?.layouts.find((layout) => layout.id === activeLayoutId) ??
@@ -164,7 +174,10 @@ function WorkspaceStatus() {
       {!info ? (
         <span>Empty workspace</span>
       ) : auditOpen ? (
-        <span>{audit.length.toLocaleString()} audit entries</span>
+        <span>
+          {audit.length.toLocaleString()}
+          {auditHasMore ? "+" : ""} audit entries
+        </span>
       ) : view === "form" ? (
         <>
           <span className="status-table">{formName}</span>
@@ -184,21 +197,33 @@ function WorkspaceStatus() {
       ) : activeTable ? (
         <>
           <span className="status-table">{activeTable}</span>
-          <span className="status-separator" aria-hidden="true">
-            ·
-          </span>
-          <span>{count.toLocaleString()} rows</span>
-          {showLatency && (
+          {countLabel !== null && (
             <>
               <span className="status-separator" aria-hidden="true">
                 ·
               </span>
-              <span className="status-mono">{elapsedMs.toFixed(1)} ms</span>
+              <span aria-live="polite">{countLabel}</span>
             </>
+          )}
+          {hasMore && (
+            <>
+              <span className="status-separator" aria-hidden="true">
+                ·
+              </span>
+              <span>{rows.length.toLocaleString()} loaded</span>
+            </>
+          )}
+          {showLatency && (
+            <span className="status-latency" title="Last page read">
+              <span className="status-separator" aria-hidden="true">
+                ·
+              </span>
+              <span className="status-mono">{elapsedMs.toFixed(1)} ms</span>
+            </span>
           )}
         </>
       ) : (
-        <span>No table selected</span>
+        <span>No tables yet</span>
       )}
     </div>
   );

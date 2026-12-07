@@ -42,7 +42,7 @@ interface BootOptions {
   accent?: string;
   customAccent?: string;
   density?: Density;
-  fixture?: "design-studio" | "empty" | "stress";
+  fixture?: "design-studio" | "empty" | "stress" | "bulk";
   seed?: boolean;
   tauri?: boolean;
   colorScheme?: "light" | "dark";
@@ -169,7 +169,7 @@ declare global {
 
 async function pauseFixtureCall(
   page: Page,
-  method: "saveLayout" | "getSchema" | "readRecord",
+  method: "saveLayout" | "getSchema" | "readRecord" | "auditEntries" | "updateRow" | "pageRows",
   failureCode?: string,
 ) {
   await page.evaluate(async ({ path, method, failureCode }) => {
@@ -214,7 +214,7 @@ const VIEWS: Array<{
   {
     name: "empty workspace",
     fixture: "empty",
-    status: "No table selected",
+    status: "No tables yet",
     open: async () => {},
   },
   {
@@ -844,7 +844,8 @@ test.describe("interaction polish", () => {
     });
     expect(pointerFocus.outlineStyle).toBe("none");
 
-    await page.keyboard.press("Tab");
+    // The view tabs are one tab stop; the arrow keys move between them.
+    await page.keyboard.press("ArrowRight");
     const keyboardFocus = await page.evaluate(() => {
       const active = document.activeElement as HTMLElement;
       return {
@@ -1493,9 +1494,9 @@ test.describe("release hardening", () => {
     const errors = await boot(page);
     await selectSidebarItem(page, "Relations & Schema");
     await expect(page.locator(".schema-view")).toBeVisible();
-    await page.getByLabel("Managed table").selectOption("Invoices");
+    await page.locator(".schema-node").filter({ hasText: "Invoices" }).click();
     page.once("dialog", (dialog) => void dialog.accept());
-    await page.getByRole("button", { name: "Drop Tax Rate" }).click();
+    await page.getByRole("button", { name: "Delete column Tax Rate" }).click();
     const problem = page.getByTestId("schema-error");
     await expect(problem).toBeVisible();
     await expect(problem).toContainText("referenced by formula");
@@ -1510,25 +1511,27 @@ test.describe("release hardening", () => {
   test("relation-protected table drop, relation drop, and undo restore everything", async ({ page }) => {
     const errors = await boot(page);
     await selectSidebarItem(page, "Relations & Schema");
-    await page.getByLabel("Managed table").selectOption("Line Items");
+    await page.locator(".schema-node").filter({ hasText: "Line Items" }).click();
     page.once("dialog", (dialog) => void dialog.accept());
-    await page.getByRole("button", { name: "Drop Table" }).click();
+    await page.getByRole("button", { name: /Delete Table/ }).click();
     await expect(page.getByTestId("schema-error")).toContainText("used by relation");
     await expect(page.locator(".manage-row").first()).toBeVisible();
 
     const relationRow = page.locator(".manage-relation-row").filter({ hasText: "Invoice Lines" });
     page.once("dialog", (dialog) => void dialog.accept());
-    await relationRow.getByRole("button", { name: "Drop" }).click();
+    await relationRow
+      .getByRole("button", { name: "Delete relation Invoice Lines" })
+      .click();
     await expect(page.getByTestId("schema-error")).toBeHidden();
 
-    // The relation is now gone; dropping the table succeeds.
+    // The relation is now gone; deleting the table succeeds.
     page.once("dialog", (dialog) => void dialog.accept());
-    await page.getByRole("button", { name: "Drop Table" }).click();
-    await expect(page.getByLabel("Managed table")).not.toContainText("Line Items");
+    await page.getByRole("button", { name: /Delete Table/ }).click();
+    await expect(page.getByTestId("sidebar")).not.toContainText("Line Items");
 
     await page.keyboard.press("Meta+z");
     await expect(page.getByTestId("toast")).toContainText(/Undid change|Undone/);
-    await expect(page.getByLabel("Managed table")).toContainText("Line Items");
+    await expect(page.getByTestId("sidebar")).toContainText("Line Items");
     await page.keyboard.press("Meta+z");
     await expect(page.locator(".manage-relation-row").filter({ hasText: "Invoice Lines" })).toBeVisible();
     expect(errors).toEqual([]);
@@ -1981,6 +1984,40 @@ test.describe("accessibility", () => {
       await page.keyboard.press("Escape");
       expect(errors).toEqual([]);
     }
+  });
+
+  test("axe WCAG 2.2 AA scan passes in a compact window @compact", async ({ page }) => {
+    test.setTimeout(60_000);
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "compact axe pass runs once");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const errors = await boot(page);
+    const scan = async () => {
+      await page.waitForTimeout(220);
+      const results = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+        .analyze();
+      const serious = results.violations.filter(
+        (violation) => violation.impact === "critical" || violation.impact === "serious",
+      );
+      expect(serious, JSON.stringify(serious, null, 2)).toEqual([]);
+    };
+
+    await scan();
+    await page.getByTestId("search-trigger").click();
+    await scan();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Meta+2");
+    await expect(page.getByTestId("compact-view-notice")).toBeVisible();
+    await scan();
+    await page
+      .getByTestId("compact-view-notice")
+      .getByRole("button", { name: "Back to Table" })
+      .click();
+    await page.locator('[data-testid="grid-row"]').first().click();
+    await expect(page.getByTestId("inspector")).toBeVisible();
+    await scan();
+    expect(errors).toEqual([]);
   });
 });
 
@@ -2487,6 +2524,1756 @@ test.describe("draft isolation", () => {
 
     await expect(page.getByTestId("inspector")).not.toContainText("New Record");
     await expect(page.locator(".grid-row.selected")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Interface states: compact windows, live filtering, recovery, and save feedback
+// ---------------------------------------------------------------------------
+
+test.describe("interface states", () => {
+  test("compact windows keep chrome contained and actions reachable @compact", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "compact pass runs once at the laptop size");
+    const errors = await boot(page);
+
+    for (const size of [
+      { width: 768, height: 1024 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await settleLayout(page);
+      await assertLayout(page);
+      await expect(page.getByTestId("search-trigger")).toBeVisible();
+      await expect(page.locator(".view-switcher")).toBeHidden();
+      await expect(
+        page.getByTestId("sub-toolbar").getByRole("button", { name: "+ New Record" }),
+      ).toBeVisible();
+    }
+
+    await page.locator('[data-testid="grid-row"]').first().click();
+    const inspector = page.getByTestId("inspector");
+    await expect(inspector).toBeVisible();
+    const inspectorBox = await inspector.boundingBox();
+    expect(Math.round(inspectorBox?.width ?? 0)).toBe(366);
+    await expect(page.locator(".inspector-scrim")).toBeVisible();
+    await page
+      .locator(".inspector-scrim")
+      .click({ position: { x: 8, y: 120 } });
+    await expect(inspector).toBeHidden();
+
+    await page.keyboard.press("Meta+2");
+    const notice = page.getByTestId("compact-view-notice");
+    await expect(notice).toContainText("Form Studio needs a wider window");
+    await notice.getByRole("button", { name: "Back to Table" }).click();
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await page.keyboard.press("Meta+3");
+    await expect(notice).toContainText("Relations & Schema needs a wider window");
+    await notice.getByRole("button", { name: "Back to Table" }).click();
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    // Returning to Table restores the last selected record's inspector.
+    // Dismiss the compact sheet again before using the table sub-toolbar.
+    await expect(inspector).toBeVisible();
+    await page
+      .locator(".inspector-scrim")
+      .click({ position: { x: 8, y: 120 } });
+    await expect(inspector).toBeHidden();
+
+    await page.getByTestId("search-trigger").click();
+    await expect(page.getByTestId("command-palette")).toBeVisible();
+    await expect(
+      page.getByTestId("command-palette").getByRole("option", {
+        name: "Open Form Studio",
+      }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    const more = page.getByLabel("More table actions");
+    await more.click();
+    await expect(page.getByRole("menuitem", { name: "Add column…" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menuitem", { name: "Add column…" })).toBeHidden();
+    await expect(more).toBeFocused();
+    await assertLayout(page);
+    expect(errors).toEqual([]);
+  });
+
+  test("filtering applies while typing and reports matches", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "live filter pass runs once");
+    const errors = await boot(page);
+    const filter = page.locator(".table-filter input");
+
+    await filter.fill("Hira");
+    await expect(page.getByTestId("grid-row")).toHaveCount(1);
+    await expect(page.getByTestId("grid-row").first()).toContainText("Hiraya Ceramics");
+    await expect(page.getByTestId("status-bar")).toContainText("1 match");
+
+    await filter.fill("zzz");
+    await expect(page.getByText("No records match “zzz”")).toBeVisible();
+    await expect(page.getByTestId("status-bar")).toContainText("0 matches");
+    await page
+      .locator(".grid-empty-state")
+      .getByRole("button", { name: "Clear Filter" })
+      .click();
+    await expect(page.getByTestId("grid-row")).toHaveCount(3);
+    await expect(page.getByTestId("status-bar")).toContainText("3 rows");
+    expect(errors).toEqual([]);
+  });
+
+  test("filter waits for IME composition to finish", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "IME filter pass runs once");
+    const errors = await boot(page);
+    const filter = page.locator(".table-filter input");
+    const status = page.getByTestId("status-bar");
+    await filter.focus();
+    await filter.evaluate((element) => {
+      element.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true, data: "" }),
+      );
+    });
+    await page.keyboard.type("Hira");
+    await page.waitForTimeout(400);
+    await expect(status).toContainText("3 rows");
+    await filter.evaluate((element) => {
+      element.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true, data: "Hira" }),
+      );
+    });
+    await expect(status).toContainText("1 match");
+    expect(errors).toEqual([]);
+  });
+
+  test("an empty workspace never offers table-only commands", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "empty workspace pass runs once");
+    const errors = await boot(page, { fixture: "empty" });
+    await page.getByTestId("search-trigger").click();
+    const palette = page.getByTestId("command-palette");
+
+    await expect(palette.getByRole("option", { name: "New record" })).toHaveCount(0);
+    await expect(palette.getByRole("option", { name: "New relation" })).toHaveCount(0);
+    await expect(
+      palette.getByRole("option", { name: "Load sample workspace" }),
+    ).toBeVisible();
+    await palette.getByRole("option", { name: "Open Relations & Schema" }).click();
+    await expect(page.getByTestId("empty-schema")).toBeVisible();
+    await expect(page.getByTestId("empty-schema")).toContainText("No tables to relate");
+    expect(errors).toEqual([]);
+  });
+
+  test("a failed page read keeps the rows and offers retry", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "recovery pass runs once");
+    const errors = await boot(page);
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.pageRows;
+      Reflect.set(api, "pageRows", async () => {
+        Reflect.set(api, "pageRows", original);
+        throw new SlabError("SLAB_E_INTERNAL", "Fixture read failed");
+      });
+    });
+
+    await page.locator('.grid-head-cell[data-column="Name"]').click();
+    const bar = page.locator(".grid-error-bar");
+    await expect(bar).toBeVisible();
+    await expect(bar).toContainText("Fixture read failed");
+    await expect(page.getByTestId("grid-row").first()).toBeVisible();
+
+    await bar.getByRole("button", { name: "Retry" }).click();
+    await expect(bar).toBeHidden();
+    await expect(page.getByTestId("grid-row").first()).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("the grid exposes row, column, sort, and active-cell semantics", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "grid semantics pass runs once");
+    const errors = await boot(page);
+    const grid = page.getByTestId("grid-scroll");
+
+    await expect(grid).toHaveAttribute("role", "grid");
+    await expect(grid).toHaveAttribute("aria-rowcount", "4");
+    await expect(grid).toHaveAttribute("aria-colcount", "6");
+    await expect(page.locator('.grid-header [role="columnheader"]')).toHaveCount(6);
+    await expect(page.locator('[data-testid="grid-row"][role="row"]')).toHaveCount(3);
+    await expect(page.locator('[role="gridcell"]')).toHaveCount(18);
+
+    await grid.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(grid).toHaveAttribute("aria-activedescendant", "grid-cell-2-0");
+    await expect(
+      page.locator('[data-testid="grid-row"][data-record-id="2"]'),
+    ).toHaveAttribute("aria-selected", "true");
+
+    const nameHeader = page.locator('.grid-head-cell[data-column="Name"]');
+    await expect(nameHeader).toHaveAttribute("aria-sort", "none");
+    await nameHeader.click();
+    await expect(nameHeader).toHaveAttribute("aria-sort", "ascending");
+    await nameHeader.click();
+    await expect(nameHeader).toHaveAttribute("aria-sort", "descending");
+    expect(errors).toEqual([]);
+  });
+
+  test("horizontal overflow shows a fade until the end", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "overflow pass runs once");
+    const errors = await boot(page, { fixture: "stress" });
+    const grid = page.getByTestId("grid-scroll");
+    await expect(page.locator(".grid-fade")).toBeVisible();
+    await grid.evaluate((node) => {
+      node.scrollLeft = node.scrollWidth;
+    });
+    await expect(page.locator(".grid-fade")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("control borders and body text meet contrast", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "contrast pass runs once");
+    const errors = await boot(page);
+    await openInspector(page);
+    const measure = () =>
+      page.evaluate(() => {
+        const parse = (value: string) =>
+          (value.match(/[\d.]+/g) ?? []).map((part) => Number(part));
+        const composite = (front: number[], back: number[]) => {
+          const alpha = front[3] ?? 1;
+          return [0, 1, 2].map(
+            (index) => (front[index] ?? 0) * alpha + (back[index] ?? 0) * (1 - alpha),
+          );
+        };
+        const luminance = (color: number[]) => {
+          const channels = color.map((channel) => {
+            const value = channel / 255;
+            return value <= 0.03928
+              ? value / 12.92
+              : ((value + 0.055) / 1.055) ** 2.4;
+          });
+          return (
+            0.2126 * (channels[0] ?? 0) +
+            0.7152 * (channels[1] ?? 0) +
+            0.0722 * (channels[2] ?? 0)
+          );
+        };
+        const ratio = (left: number[], right: number[]) => {
+          const a = luminance(left);
+          const b = luminance(right);
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        };
+        const field = document.querySelector<HTMLElement>(
+          ".record-form input.field-input",
+        );
+        const fieldStyle = field ? getComputedStyle(field) : null;
+        const fieldBackground = fieldStyle
+          ? parse(fieldStyle.backgroundColor)
+          : [255, 255, 255];
+        const border = fieldStyle
+          ? composite(parse(fieldStyle.borderTopColor), fieldBackground)
+          : fieldBackground;
+        const row = document.querySelector<HTMLElement>(
+          ".grid-row:not(.selected)",
+        );
+        const cell = row?.querySelector<HTMLElement>(".cell-text");
+        const rowStyle = row ? getComputedStyle(row) : null;
+        const cellStyle = cell ? getComputedStyle(cell) : null;
+        return {
+          border: ratio(border, fieldBackground),
+          cellText:
+            rowStyle && cellStyle
+              ? ratio(parse(cellStyle.color), parse(rowStyle.backgroundColor))
+              : 0,
+        };
+      });
+    const light = await measure();
+    expect(light.border).toBeGreaterThanOrEqual(3);
+    expect(light.cellText).toBeGreaterThanOrEqual(4.5);
+
+    await page.getByTestId("appearance-button").click();
+    await page
+      .getByTestId("appearance-popover")
+      .getByRole("button", { name: "Dark", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    const dark = await measure();
+    expect(dark.border).toBeGreaterThanOrEqual(3);
+    expect(dark.cellText).toBeGreaterThanOrEqual(4.5);
+    expect(errors).toEqual([]);
+  });
+
+  test("form studio warns before discarding a dirty draft", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form dirty pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    await name.fill("Dirty client form");
+    await expect(page.locator(".studio-dirty")).toHaveText("Unsaved");
+
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await expect(name).toHaveValue("Dirty client form");
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await expect(name).not.toHaveValue("Dirty client form");
+    expect(errors).toEqual([]);
+  });
+
+  test("ten thousand rows stay virtualized and page by cursor", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "bulk pass runs once");
+    const errors = await boot(page, { fixture: "bulk" });
+    const status = page.getByTestId("status-bar");
+
+    await expect(status).toContainText("10,000 rows");
+    await expect(status).toContainText("200 loaded");
+    const rendered = await page.locator('[data-testid="grid-row"]').count();
+    expect(rendered).toBeGreaterThan(0);
+    expect(rendered).toBeLessThan(100);
+    await assertLayout(page);
+
+    const grid = page.getByTestId("grid-scroll");
+    await grid.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    await expect(status).toContainText("400 loaded");
+    await expect(
+      page.locator('[data-testid="grid-row"][data-record-id="201"]'),
+    ).toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
+  test("inspector reports a completed autosave", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "save feedback pass runs once");
+    const errors = await boot(page);
+    await openInspector(page);
+    const inspector = page.getByTestId("inspector");
+    const name = inspector
+      .locator(".record-form")
+      .getByRole("textbox", { name: "Name", exact: true })
+      .first();
+    const original = await name.inputValue();
+
+    await name.fill(`${original} — edited`);
+    await name.press("Tab");
+    await expect(inspector.locator(".save-status")).toHaveText("Saved");
+    await expect(inspector.locator(".record-heading h2")).toHaveText(
+      `${original} — edited`,
+    );
+    await page.waitForTimeout(2_800);
+    await expect(inspector.locator(".save-status")).toHaveText("Saved");
+    expect(errors).toEqual([]);
+  });
+
+  test("a failed field save keeps the failure visible and retries", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "save recovery pass runs once");
+    const errors = await boot(page);
+    await openInspector(page);
+    const inspector = page.getByTestId("inspector");
+    const notes = inspector.locator('.record-form textarea[aria-label="Notes"]');
+    await notes.fill("Revised scope for the autumn catalogue.");
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.updateRow;
+      Reflect.set(api, "updateRow", async () => {
+        Reflect.set(api, "updateRow", original);
+        throw new SlabError("SLAB_E_INTERNAL", "The record could not be saved.");
+      });
+    });
+    await notes.press("Tab");
+    const status = inspector.locator(".save-status");
+    await expect(status).toContainText("Not saved");
+    await expect(status.getByRole("button", { name: "Retry" })).toBeVisible();
+    await status.getByRole("button", { name: "Retry" }).click();
+    await expect(status).toHaveText("Saved");
+    await expect(notes).toHaveValue("Revised scope for the autumn catalogue.");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("grid edge cases", () => {
+  test("a pointer click makes the clicked cell active", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active cell pass runs once");
+    const errors = await boot(page);
+    const grid = page.getByTestId("grid-scroll");
+    const cell = page.locator(
+      '[data-testid="grid-row"][data-record-id="2"] .grid-cell[aria-colindex="4"]',
+    );
+
+    await cell.click();
+    await expect(cell).toHaveClass(/\bfocused\b/);
+    await expect(grid).toHaveAttribute("aria-activedescendant", "grid-cell-2-2");
+    expect(errors).toEqual([]);
+  });
+
+  test("sorting from a header does not select a row", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "header focus pass runs once");
+    const errors = await boot(page);
+
+    await page.locator('.grid-head-cell[data-column="Name"]').click();
+    await expect(
+      page.locator('.grid-head-cell[data-column="Name"]'),
+    ).toHaveAttribute("aria-sort", "ascending");
+    await page.waitForTimeout(250);
+    await expect(page.locator('[data-testid="grid-row"][aria-selected="true"]')).toHaveCount(0);
+    await expect(page.getByTestId("inspector")).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+
+  test("a new sort order clears the stale active cell", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "sort reset pass runs once");
+    const errors = await boot(page);
+    const grid = page.getByTestId("grid-scroll");
+
+    await grid.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(grid).toHaveAttribute("aria-activedescendant", "grid-cell-2-0");
+    await page.locator('.grid-head-cell[data-column="Name"]').click();
+    await page.locator('.grid-head-cell[data-column="Name"]').click();
+    await expect(
+      page.locator('.grid-head-cell[data-column="Name"]'),
+    ).toHaveAttribute("aria-sort", "descending");
+    await expect(page.locator(".grid-cell.focused")).toHaveCount(0);
+    await expect(grid).not.toHaveAttribute("aria-activedescendant", /.+/);
+    expect(errors).toEqual([]);
+  });
+
+  test("Escape returns focus to the export button", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "export menu pass runs once");
+    const errors = await boot(page);
+    const opener = page.getByTestId("sub-toolbar").getByRole("button", { name: "Export" });
+
+    await opener.click();
+    const menu = page.getByTestId("sub-toolbar").getByRole("menu");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem")).toHaveCount(3);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(opener).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+
+  test("dropping the sorted and filtered column keeps the grid readable", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "schema reconcile pass runs once");
+    const errors = await boot(page, { fixture: "stress" });
+    const select = page.getByLabel("Filter column");
+    const filter = page.locator(".table-filter input");
+
+    await page.locator('.grid-head-cell[data-column="Column 03"]').click();
+    await select.selectOption("Column 02");
+    await filter.fill("x");
+    await expect(page.getByTestId("status-bar")).toContainText("match");
+
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      await useStore.getState().dropColumn("Wide", "Column 03");
+      await useStore.getState().dropColumn("Wide", "Column 02");
+    });
+
+    await expect(page.locator('.grid-head-cell[data-column="Column 02"]')).toHaveCount(0);
+    await expect(page.locator(".grid-error-bar, .grid-error-state")).toHaveCount(0);
+    await expect(page.getByTestId("grid-row").first()).toBeVisible();
+    await expect(filter).toHaveValue("");
+    await expect(select).toHaveValue("Column 01");
+    expect(errors).toEqual([]);
+  });
+
+  test("the filter column skips a leading computed column", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filter column pass runs once");
+    const errors = await boot(page, { fixture: "stress" });
+
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      const ok = await useStore.getState().createTable({
+        name: "Derived",
+        columns: [
+          { name: "Twice", ty: { kind: "formula", expression: "2 * 2" }, required: false, unique: false, default: null },
+          { name: "Label", ty: { kind: "text" }, required: false, unique: false, default: null },
+        ],
+      });
+      if (!ok) throw new Error("fixture table was not created");
+    });
+
+    await expect(page.getByLabel("Filter column")).toHaveValue("Label");
+    await expect(page.locator(".table-filter input")).toHaveAttribute(
+      "placeholder",
+      "Search Label…",
+    );
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("view routing edge cases", () => {
+  async function activeTableName(page: Page): Promise<string> {
+    return page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      return useStore.getState().activeTable ?? "";
+    });
+  }
+
+  test("choosing the active table from Schema view returns to its grid", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "routing pass runs once");
+    const errors = await boot(page);
+    const table = await activeTableName(page);
+
+    await page.keyboard.press("Meta+3");
+    await expect(page.locator(".schema-view")).toBeVisible();
+    await selectSidebarItem(page, table);
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a palette record hit in the active table opens it from Schema view", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "routing pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+3");
+    await expect(page.locator(".schema-view")).toBeVisible();
+    await page.keyboard.press("Meta+k");
+    await page.getByLabel("Search records and commands").fill("Hiraya");
+    await page
+      .getByTestId("command-palette")
+      .getByRole("option", { name: /Hiraya Ceramics/ })
+      .click();
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await expect(
+      page.getByTestId("inspector").getByRole("heading", { name: "Hiraya Ceramics" }),
+    ).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("New Record from Schema view opens the draft beside the grid", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "routing pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+3");
+    await expect(page.locator(".schema-view")).toBeVisible();
+    await page.keyboard.press("Meta+n");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await expect(
+      page.getByTestId("inspector").getByRole("button", { name: "Create Record" }),
+    ).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("Escape in the palette leaves the audit drawer open", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "layered escape pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+4");
+    await expect(page.getByTestId("audit-drawer")).toBeVisible();
+    await page.keyboard.press("Meta+k");
+    await expect(page.getByTestId("command-palette")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("command-palette")).toBeHidden();
+    await expect(page.getByTestId("audit-drawer")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("IME composition Enter does not run a palette command", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "palette IME pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+k");
+    const search = page.getByLabel("Search records and commands");
+    await search.fill("Hiraya");
+    await expect(
+      page.getByTestId("command-palette").getByRole("option", { name: /Hiraya Ceramics/ }),
+    ).toBeVisible();
+    // WebKit reports the committing Enter with keyCode 229 after
+    // compositionend has already cleared isComposing.
+    await search.evaluate((node) => {
+      node.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }),
+      );
+    });
+    await page.waitForTimeout(120);
+    await expect(page.getByTestId("command-palette")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a schema error clears when another table is chosen", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "schema banner pass runs once");
+    const errors = await boot(page);
+    await selectSidebarItem(page, "Relations & Schema");
+    await page.locator(".schema-node").filter({ hasText: "Invoices" }).click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "Delete column Tax Rate" }).click();
+    await expect(page.getByTestId("schema-error")).toBeVisible();
+
+    await page.locator(".schema-node").filter({ hasText: "Clients" }).click();
+    await expect(page.getByLabel("Table name")).toHaveValue("Clients");
+    await expect(page.getByTestId("schema-error")).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+
+  test("a record draft ends when an undo removes its table", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "draft reset pass runs once");
+    const errors = await boot(page);
+    const original = await activeTableName(page);
+
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      const ok = await useStore.getState().createTable({
+        name: "Scratch",
+        columns: [
+          { name: "Name", ty: { kind: "text" }, required: false, unique: false, default: null },
+        ],
+      });
+      if (!ok) throw new Error("fixture table was not created");
+    });
+    await page.getByTestId("sub-toolbar").getByRole("button", { name: "+ New Record" }).click();
+    const inspector = page.getByTestId("inspector");
+    await inspector.getByRole("textbox", { name: "Name", exact: true }).fill("carried over");
+
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      await useStore.getState().undo();
+    });
+    await expect(page.getByTestId("sidebar").locator(".source-row.active")).toContainText(
+      original,
+    );
+    await expect(inspector.getByRole("button", { name: "Create Record" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("closing the workspace dismisses its overlays and integrity result", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "workspace reset pass runs once");
+    const errors = await boot(page);
+
+    await page.keyboard.press("Meta+4");
+    await expect(page.getByTestId("audit-drawer")).toBeVisible();
+    const state = await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      useStore.setState({ integrity: "error", integrityCheckedAt: Date.now() });
+      await useStore.getState().closeWorkspace();
+      const after = useStore.getState();
+      return {
+        auditOpen: after.auditOpen,
+        audit: after.audit.length,
+        integrity: after.integrity,
+        checkedAt: after.integrityCheckedAt,
+      };
+    });
+    expect(state).toEqual({ auditOpen: false, audit: 0, integrity: "ok", checkedAt: null });
+    await expect(page.getByTestId("audit-drawer")).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("form draft persistence", () => {
+  test("an unsaved form survives leaving Form view", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form draft pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    await name.fill("Kept client form");
+
+    await page.keyboard.press("Meta+1");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(name).toHaveValue("Kept client form");
+    await expect(page.locator(".studio-dirty")).toHaveText("Unsaved");
+
+    await selectTable(page, "Invoices");
+    await page.getByRole("tab", { name: "Form" }).click();
+    await selectTable(page, "Clients");
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(name).toHaveValue("Kept client form");
+    expect(errors).toEqual([]);
+  });
+
+  test("an unsaved form survives the compact-window notice", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form draft pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    await name.fill("Resized client form");
+
+    await page.setViewportSize({ width: 700, height: 840 });
+    await expect(name).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(name).toHaveValue("Resized client form");
+    expect(errors).toEqual([]);
+  });
+
+  test("a saved form clears its draft", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form draft pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    await name.fill("Saved client form");
+    await page.getByRole("button", { name: "Save Form", exact: true }).click();
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+
+    await page.keyboard.press("Meta+1");
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(name).toHaveValue("Saved client form");
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("choosing the saved layout over a new form asks, then restores it", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form draft pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const original = await name.inputValue();
+    const savedId = await picker.inputValue();
+
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await name.fill("Throwaway form");
+    await expect(picker).toHaveValue("");
+
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await picker.selectOption(savedId);
+    await expect(name).toHaveValue("Throwaway form");
+    await expect(picker).toHaveValue("");
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    await picker.selectOption(savedId);
+    await expect(name).toHaveValue(original);
+    await expect(picker).toHaveValue(savedId);
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("audit log paging", () => {
+  test("undo inside the audit log reloads its entries", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "audit refresh pass runs once");
+    const errors = await boot(page);
+    await createNamedRecord(page, "Audit refresh probe");
+    await page.keyboard.press("Meta+4");
+    const drawer = page.getByTestId("audit-drawer");
+    await expect(drawer).toBeVisible();
+    await page.evaluate(async () => {
+      const { api } = (await import("/src/api.ts")) as typeof import("../src/api");
+      const original = api.auditEntries;
+      Reflect.set(api, "auditEntries", async (limit?: number, offset?: number) => {
+        const entries = await original(limit, offset);
+        return entries.map((entry, index) =>
+          index === 0 ? { ...entry, summary: "Reloaded after undo" } : entry,
+        );
+      });
+    });
+
+    await drawer.getByRole("button", { name: "Undo" }).click();
+    await expect(drawer.getByText("Reloaded after undo")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("older audit entries load on request", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "audit paging pass runs once");
+    const errors = await boot(page);
+    await page.evaluate(async () => {
+      const { api } = (await import("/src/api.ts")) as typeof import("../src/api");
+      const original = api.auditEntries;
+      Reflect.set(api, "auditEntries", async (limit = 100, offset = 0) => {
+        const [template] = await original(1, 0);
+        if (!template) throw new Error("fixture has no audit entries");
+        const total = 130;
+        const count = Math.max(0, Math.min(limit, total - offset));
+        return Array.from({ length: count }, (_, index) => ({
+          ...template,
+          id: total - offset - index,
+          summary: `Entry ${total - offset - index}`,
+        }));
+      });
+    });
+
+    await page.keyboard.press("Meta+4");
+    const drawer = page.getByTestId("audit-drawer");
+    await expect(drawer.locator(".audit-entry")).toHaveCount(100);
+    await expect(page.getByTestId("status-bar")).toContainText("100+ audit entries");
+    await drawer.getByRole("button", { name: "Show Older Entries" }).click();
+    await expect(drawer.locator(".audit-entry")).toHaveCount(130);
+    await expect(drawer.getByText("Entry 1", { exact: true })).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Show Older Entries" })).toHaveCount(0);
+    await expect(page.getByTestId("status-bar")).toContainText("130 audit entries");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("recent workspace", () => {
+  test("only a workspace that opened becomes the recent one", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "recent path pass runs once");
+    const errors = await boot(page);
+
+    const recent = await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const results: (string | null)[] = [];
+      window.localStorage.removeItem("slabbase.recent");
+
+      await useStore.getState().openWorkspace("/Users/test/Studio.slab");
+      results.push(window.localStorage.getItem("slabbase.recent"));
+
+      const original = api.openWorkspace;
+      const fail = async () => {
+        throw new SlabError("SLAB_E_IO", "workspace could not be opened");
+      };
+      Reflect.set(api, "openWorkspace", fail);
+      await useStore.getState().openWorkspace("/Users/test/Broken.txt");
+      results.push(window.localStorage.getItem("slabbase.recent"));
+
+      // A recent workspace that no longer opens is forgotten.
+      await useStore.getState().openWorkspace("/Users/test/Studio.slab");
+      results.push(window.localStorage.getItem("slabbase.recent"));
+      Reflect.set(api, "openWorkspace", original);
+      return results;
+    });
+
+    expect(recent).toEqual(["/Users/test/Studio.slab", "/Users/test/Studio.slab", null]);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("keyboard menus and palette", () => {
+  test("the workspace menu takes focus and supports arrow keys", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "menu keyboard pass runs once");
+    const errors = await boot(page);
+    const opener = page.getByTestId("workspace-switcher");
+    const menu = page.locator(".workspace-menu");
+
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    const items = menu.getByRole("menuitem");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(items.last()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(opener).toBeFocused();
+
+    // The arrow keys continue from the row under a resting pointer.
+    await opener.click();
+    await items.nth(2).hover();
+    await page.keyboard.press("ArrowDown");
+    await expect(items.nth(3)).toBeFocused();
+    await expect(menu.locator("button:hover")).toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test("the export menu moves focus with arrow keys", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "menu keyboard pass runs once");
+    const errors = await boot(page);
+    const opener = page.getByTestId("sub-toolbar").getByRole("button", { name: "Export" });
+
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByTestId("sub-toolbar").getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "CSV" })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(menu.getByRole("menuitem", { name: "SQL Script" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(menu).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+
+  test("the view switcher is one tab stop with arrow-key selection", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "tabs keyboard pass runs once");
+    const errors = await boot(page);
+    const tabs = page.getByRole("tablist", { name: "Workspace view" }).getByRole("tab");
+
+    await expect(tabs.nth(0)).toHaveAttribute("tabindex", "0");
+    await expect(tabs.nth(1)).toHaveAttribute("tabindex", "-1");
+    await expect(tabs.nth(0)).toHaveAttribute("aria-controls", "workspace-view");
+    await expect(page.locator("#workspace-view")).toHaveCount(1);
+
+    await tabs.nth(0).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(tabs.nth(1)).toBeFocused();
+    await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("End");
+    await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("ArrowRight");
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("the palette is a combobox that announces its active option", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "palette semantics pass runs once");
+    const errors = await boot(page);
+    await page.keyboard.press("Meta+k");
+    const input = page.getByRole("combobox", { name: "Search records and commands" });
+    await expect(input).toBeFocused();
+    await expect(input).toHaveAttribute("aria-expanded", "true");
+    const listbox = page.getByTestId("command-palette").getByRole("listbox");
+    await expect(listbox).toBeVisible();
+
+    await page.keyboard.press("ArrowDown");
+    const activeId = await input.getAttribute("aria-activedescendant");
+    expect(activeId).toBeTruthy();
+    await expect(page.locator(`[id="${activeId}"]`)).toHaveAttribute("aria-selected", "true");
+    await expect(listbox.getByRole("option").nth(1)).toHaveAttribute("id", activeId!);
+
+    await input.fill("zzzz-no-match");
+    await expect(input).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("command-palette").getByRole("status")).toHaveText(
+      "No results",
+    );
+    await page.keyboard.press("Tab");
+    await expect(input).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+});
+
+async function settle(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise((resolve) => window.setTimeout(resolve, 60)));
+}
+
+test.describe("record and form saves", () => {
+  test("a first form save that lands after leaving Form view keeps one layout", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form save pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const saved = await picker.locator("option").count();
+
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await page.getByRole("textbox", { name: "Form name" }).fill("Background save form");
+    const call = await pauseFixtureCall(page, "saveLayout");
+    await page.getByRole("button", { name: "Save Form", exact: true }).click();
+    await call.started();
+    await page.keyboard.press("Meta+1");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await call.release();
+    await settle(page);
+
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(picker.locator('option[value=""]')).toHaveCount(0);
+    await expect(picker.locator("option")).toHaveCount(saved + 1);
+    expect(errors).toEqual([]);
+  });
+
+  test("edits made during a first save return with the new layout", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form save pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const savedId = await picker.inputValue();
+    const saved = await picker.locator("option").count();
+
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await name.fill("Background save form");
+    const call = await pauseFixtureCall(page, "saveLayout");
+    await page.getByRole("button", { name: "Save Form", exact: true }).click();
+    await call.started();
+    await name.fill("Background save form, edited");
+    await page.keyboard.press("Meta+1");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await call.release();
+    await settle(page);
+
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(name).toHaveValue("Background save form, edited");
+    await expect(picker).not.toHaveValue(savedId);
+    await expect(picker).not.toHaveValue("");
+    await expect(page.locator(".studio-dirty")).toHaveCount(1);
+    await page.getByRole("button", { name: "Save Form", exact: true }).click();
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+    await expect(picker.locator("option")).toHaveCount(saved + 1);
+    expect(errors).toEqual([]);
+  });
+
+  test("a discarded new form's late save leaves the saved form's edits alone", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "form save pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const savedId = await picker.inputValue();
+
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await name.fill("Throwaway form");
+    const call = await pauseFixtureCall(page, "saveLayout");
+    await page.getByRole("button", { name: "Save Form", exact: true }).click();
+    await call.started();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await picker.selectOption(savedId);
+    await expect(picker).toHaveValue(savedId);
+    await name.fill("Edited saved form");
+    await call.release();
+    await settle(page);
+
+    await page.keyboard.press("Meta+1");
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await page.getByRole("tab", { name: "Form" }).click();
+    await expect(picker).toHaveValue(savedId);
+    await expect(name).toHaveValue("Edited saved form");
+    expect(errors).toEqual([]);
+  });
+
+  test("a failed field stays retryable after another field saves", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "save recovery pass runs once");
+    const errors = await boot(page);
+    await openInspector(page);
+    const inspector = page.getByTestId("inspector");
+    const status = inspector.locator(".save-status");
+    const name = inspector.getByRole("textbox", { name: "Name", exact: true }).first();
+    const notes = inspector.locator('.record-form textarea[aria-label="Notes"]');
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.updateRow;
+      Reflect.set(api, "updateRow", async () => {
+        Reflect.set(api, "updateRow", original);
+        throw new SlabError("SLAB_E_INTERNAL", "The record could not be saved.");
+      });
+    });
+
+    await name.fill("Retried client name");
+    await name.press("Tab");
+    await expect(status).toContainText("Not saved");
+    await notes.fill("Saved alongside a failed name.");
+    await notes.press("Tab");
+    await expect(status).toContainText("Not saved");
+    await status.getByRole("button", { name: "Retry" }).click();
+    await expect(status).toHaveText("Saved");
+    await expect(inspector.locator(".record-heading h2")).toHaveText("Retried client name");
+    expect(errors).toEqual([]);
+  });
+
+  test("an older select save that fails late offers no stale retry", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "save ordering pass runs once");
+    const errors = await boot(page, { fixture: "bulk" });
+    await openInspector(page);
+    const inspector = page.getByTestId("inspector");
+    const status = inspector.locator(".save-status");
+    const select = inspector.getByRole("combobox", { name: "Status", exact: true });
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.updateRow;
+      Reflect.set(api, "updateRow", async () => {
+        Reflect.set(api, "updateRow", original);
+        await new Promise<void>((resolve) => {
+          window.__slabTestReleaseFixtureCall = resolve;
+        });
+        throw new SlabError("SLAB_E_INTERNAL", "The record could not be saved.");
+      });
+    });
+
+    await select.selectOption("Paid");
+    await page.waitForFunction(() => Boolean(window.__slabTestReleaseFixtureCall));
+    await select.selectOption("Overdue");
+    await expect(status).toHaveText("Saved");
+    await page.evaluate(() => window.__slabTestReleaseFixtureCall?.());
+    await settle(page);
+    await expect(status).toHaveText("Saved");
+    await expect(select).toHaveValue("Overdue");
+    expect(errors).toEqual([]);
+  });
+
+  test("a recent-path storage failure still opens the workspace", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "recent path pass runs once");
+    const errors = await boot(page);
+    const result = await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key === "slabbase.recent") throw new DOMException("full", "QuotaExceededError");
+        setItem.call(this, key, value);
+      };
+      try {
+        const opened = await useStore.getState().openWorkspace("/Users/test/Studio.slab");
+        return { opened, busy: useStore.getState().busy };
+      } finally {
+        Storage.prototype.setItem = setItem;
+      }
+    });
+    expect(result).toEqual({ opened: true, busy: false });
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("grid query edge cases", () => {
+  test("a right-click on another row keeps the open record", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "context menu pass runs once");
+    const errors = await boot(page);
+    await openInspector(page);
+    const heading = page.getByTestId("inspector").locator(".record-heading h2");
+    const title = (await heading.textContent()) ?? "";
+    await page.locator('[data-testid="grid-row"]').nth(2).click({ button: "right" });
+    await expect(heading).toHaveText(title);
+    await page.keyboard.press("Escape");
+    await expect(heading).toHaveText(title);
+    expect(errors).toEqual([]);
+  });
+
+  test("a filter with a leading space matches like the trimmed text", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filter trim pass runs once");
+    const errors = await boot(page);
+    await page.locator(".table-filter input").fill(" Hiraya");
+    const rows = page.locator('[data-testid="grid-row"]');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Hiraya Ceramics");
+    expect(errors).toEqual([]);
+  });
+
+  test("sorting while a filter is pending keeps the typed text", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filter draft pass runs once");
+    const errors = await boot(page);
+    const filter = page.locator(".table-filter input");
+    await filter.fill("Hiraya");
+    await page.locator('.grid-head-cell[data-column="Name"]').click();
+    await expect(filter).toHaveValue("Hiraya");
+    await expect(page.locator('[data-testid="grid-row"]')).toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
+  test("the first filterable column replaces the id fallback", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filter column pass runs once");
+    const errors = await boot(page, { fixture: "stress" });
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      const store = useStore.getState();
+      const created = await store.createTable({
+        name: "Derived",
+        columns: [
+          { name: "Twice", ty: { kind: "formula", expression: "2 * 2" }, required: false, unique: false, default: null },
+        ],
+      });
+      if (!created) throw new Error("fixture table was not created");
+      const added = await useStore.getState().addColumn("Derived", {
+        name: "Label",
+        ty: { kind: "text" },
+        required: false,
+        unique: false,
+        default: null,
+      });
+      if (!added) throw new Error("fixture column was not added");
+    });
+    await expect(page.locator(".table-filter input")).toHaveAttribute(
+      "placeholder",
+      "Search Label…",
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test("a schema refresh with the same sort keeps the active cell", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "sort identity pass runs once");
+    const errors = await boot(page);
+    await page.locator('.grid-head-cell[data-column="Name"]').click();
+    const cell = page.locator(
+      '[data-testid="grid-row"][data-record-id="2"] .grid-cell[aria-colindex="3"]',
+    );
+    await cell.click();
+    await expect(cell).toHaveClass(/\bfocused\b/);
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import(
+        "../src/store"
+      );
+      const state = useStore.getState();
+      const layout = state.schema?.layouts.find((item) => item.table === state.activeTable);
+      if (!layout || !(await state.saveLayout(layout))) throw new Error("layout not saved");
+    });
+    await settle(page);
+    await expect(cell).toHaveClass(/\bfocused\b/);
+    expect(errors).toEqual([]);
+  });
+
+  test("a filtered count stays exact after the next page loads", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filtered count pass runs once");
+    const errors = await boot(page, { fixture: "bulk" });
+    const status = page.getByTestId("status-bar");
+    await page.locator(".table-filter input").fill("INV-0");
+    await expect(status).toContainText("9,999 matches");
+    await page.getByTestId("grid-scroll").evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const { useStore } = (await import("/src/store.ts")) as typeof import(
+            "../src/store"
+          );
+          return useStore.getState().rows.length;
+        }),
+      )
+      .toBeGreaterThan(200);
+    await expect(status).toContainText("9,999 matches");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("audit log edge cases", () => {
+  test("closing the audit log while undo reloads it keeps it closed", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "audit close pass runs once");
+    const errors = await boot(page);
+    await createNamedRecord(page, "Audit close probe");
+    await page.keyboard.press("Meta+4");
+    const drawer = page.getByTestId("audit-drawer");
+    await expect(drawer).toBeVisible();
+    await expect(drawer.locator(".drawer-footer")).toHaveText("Every change is recorded here.");
+
+    const call = await pauseFixtureCall(page, "auditEntries");
+    await drawer.getByRole("button", { name: "Undo" }).click();
+    await call.started();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await call.release();
+    await settle(page);
+    await expect(drawer).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+
+  test("older audit entries keep paging after new changes arrive", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "audit paging pass runs once");
+    const errors = await boot(page);
+    await page.evaluate(async () => {
+      const { api } = (await import("/src/api.ts")) as typeof import("../src/api");
+      const original = api.auditEntries;
+      const [template] = await original(1, 0);
+      if (!template) throw new Error("fixture has no audit entries");
+      Reflect.set(window, "__auditTotal", 130);
+      Reflect.set(api, "auditEntries", async (limit = 100, offset = 0) => {
+        const total = Number(Reflect.get(window, "__auditTotal"));
+        const count = Math.max(0, Math.min(limit, total - offset));
+        return Array.from({ length: count }, (_, index) => ({
+          ...template,
+          id: total - offset - index,
+          summary: `Entry ${total - offset - index}`,
+        }));
+      });
+    });
+
+    await page.keyboard.press("Meta+4");
+    const drawer = page.getByTestId("audit-drawer");
+    await expect(drawer.locator(".audit-entry")).toHaveCount(100);
+    // A whole page of new changes lands while the drawer is open.
+    await page.evaluate(() => Reflect.set(window, "__auditTotal", 230));
+    await drawer.getByRole("button", { name: "Show Older Entries" }).click();
+    await expect(drawer.locator(".audit-entry")).toHaveCount(130);
+    await expect(drawer.getByText("Entry 1", { exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("width and zoom", () => {
+  test("the compact contract starts at exactly 800px", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "compact boundary pass runs once");
+    await page.setViewportSize({ width: 800, height: 840 });
+    const errors = await boot(page);
+    await page.keyboard.press("Meta+2");
+    await expect(page.getByTestId("compact-view-notice")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("an empty workspace shows the compact notice for Schema", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "compact empty pass runs once");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const errors = await boot(page, { fixture: "empty" });
+    await page.keyboard.press("Meta+3");
+    const notice = page.getByTestId("compact-view-notice");
+    await expect(notice).toBeVisible();
+    await notice.getByRole("button", { name: "Back to Table" }).click();
+    await expect(page.getByTestId("empty-workspace")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("app zoom applies the compact layout at the effective width", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "zoom layout pass runs once");
+    await page.setViewportSize({ width: 1080, height: 840 });
+    await page.addInitScript(() => window.localStorage.setItem("slabbase.zoom.v1", "1.5"));
+    const errors = await boot(page);
+    await expect(page.getByRole("tablist", { name: "Workspace view" })).toBeHidden();
+    await expect(page.getByRole("button", { name: "More table actions" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a zoomed compact record sheet stays inside the window", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "zoom layout pass runs once");
+    await page.setViewportSize({ width: 1080, height: 840 });
+    await page.addInitScript(() => window.localStorage.setItem("slabbase.zoom.v1", "1.5"));
+    const errors = await boot(page);
+    await page.getByTestId("grid-row").first().click();
+    const box = await page.locator(".record-panel").boundingBox();
+    if (!box) throw new Error("record sheet is not laid out");
+    expect(box.x).toBeCloseTo(36, 0);
+    expect(box.x + box.width).toBeCloseTo(1080, 0);
+    expect(errors).toEqual([]);
+  });
+
+  test("the INDEX label stays above the index checkboxes at narrow widths", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1024, "schema header pass runs at 1024");
+    const errors = await boot(page);
+    await page.keyboard.press("Meta+3");
+    const label = page.locator(".manage-column-head span").nth(3);
+    const check = page.locator(".manage-row .inline-check").first();
+    await expect(label).toHaveText("Index");
+    const [labelBox, checkBox] = await Promise.all([label.boundingBox(), check.boundingBox()]);
+    if (!labelBox || !checkBox) throw new Error("schema header is not laid out");
+    expect(
+      Math.abs(labelBox.x + labelBox.width / 2 - (checkBox.x + checkBox.width / 2)),
+    ).toBeLessThan(4);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("names, focus, and borders", () => {
+  test("the empty-workspace form button names its action", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "sidebar name pass runs once");
+    const errors = await boot(page, { fixture: "empty" });
+    await expect(page.getByRole("button", { name: "Create a table first" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New form" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("the palette keeps a valid active option when results shrink", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "palette index pass runs once");
+    const errors = await boot(page);
+    await page.evaluate(async () => {
+      const { api } = (await import("/src/api.ts")) as typeof import("../src/api");
+      let calls = 0;
+      const hit = (row: number) => ({ table: "Clients", row_id: row, snippet: `Probe ${row}`, rank: 0 });
+      Reflect.set(api, "search", async () => {
+        calls += 1;
+        if (calls === 1) return Array.from({ length: 8 }, (_, index) => hit(index + 1));
+        await new Promise<void>((resolve) => {
+          window.__slabTestReleaseFixtureCall = resolve;
+        });
+        return [hit(1)];
+      });
+    });
+
+    await page.keyboard.press("Meta+k");
+    const palette = page.getByTestId("command-palette");
+    const input = palette.getByRole("combobox");
+    await input.fill("zzq");
+    await expect(palette.getByRole("option")).toHaveCount(8);
+    await input.press("x");
+    await page.waitForFunction(() => Boolean(window.__slabTestReleaseFixtureCall));
+    await input.press("ArrowUp");
+    await page.evaluate(() => window.__slabTestReleaseFixtureCall?.());
+    await expect(palette.getByRole("option")).toHaveCount(1);
+    const active = await input.getAttribute("aria-activedescendant");
+    await expect(page.locator(`[id="${active}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
+  test("Escape closes the palette over an open menu", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "menu escape pass runs once");
+    const errors = await boot(page);
+    await page.getByTestId("workspace-switcher").click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Meta+k");
+    const palette = page.getByTestId("command-palette");
+    await expect(palette).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(palette).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+
+  test("the schema title shows the field hover border", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "schema border pass runs once");
+    const errors = await boot(page);
+    await page.keyboard.press("Meta+3");
+    const name = page.locator(".manage-name").first();
+    const title = page.locator(".manage-title-input");
+    await name.hover();
+    await page.waitForTimeout(200);
+    const fieldHover = await name.evaluate((element) => getComputedStyle(element).borderTopColor);
+    await title.hover();
+    await expect(title).toHaveCSS("border-top-color", fieldHover);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("refresh and save ordering", () => {
+  test("undo that restores an earlier row keeps the active cell on its record", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active record pass runs once");
+    const errors = await boot(page);
+    const inspector = page.getByTestId("inspector");
+    const rows = page.getByTestId("grid-row");
+    await openInspector(page);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await inspector.getByRole("button", { name: "Delete record" }).click();
+    await expect(page.getByTestId("toast")).toContainText("Record deleted");
+
+    await rows.nth(1).click();
+    const id = (await inspector.locator(".record-id").textContent())?.replace("#", "");
+    const grid = page.getByTestId("grid-scroll");
+    await expect(grid).toHaveAttribute("aria-activedescendant", new RegExp(`^grid-cell-${id}-`));
+    await runHistoryAction(page, "undo");
+    await expect(page.getByTestId("toast")).toContainText("Undid change");
+    await expect(rows).toHaveCount(3);
+    await expect(grid).toHaveAttribute("aria-activedescendant", new RegExp(`^grid-cell-${id}-`));
+    expect(errors).toEqual([]);
+  });
+
+  test("refocusing the grid after deleting its active record picks a new cell", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active record pass runs once");
+    const errors = await boot(page);
+    await openInspector(page);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByTestId("inspector").getByRole("button", { name: "Delete record" }).click();
+    await expect(page.getByTestId("toast")).toContainText("Record deleted");
+    const grid = page.getByTestId("grid-scroll");
+    await grid.focus();
+    await expect(grid).toHaveAttribute("aria-activedescendant", /^grid-cell-\d+-0$/);
+    expect(errors).toEqual([]);
+  });
+
+  test("Enter still edits after an undo removes the focused grid's active record", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active record pass runs once");
+    const errors = await boot(page);
+    const name = "Undo focus probe";
+    await createNamedRecord(page, name);
+    const grid = page.getByTestId("grid-scroll");
+    const row = page.getByTestId("grid-row").filter({ hasText: name });
+    await row.locator('[role="gridcell"]').first().click();
+    await expect(grid).toHaveAttribute("aria-activedescendant", /^grid-cell-\d+-0$/);
+    await expect(grid).toBeFocused();
+
+    await page.keyboard.press("Meta+z");
+    await expect(page.getByTestId("toast")).toContainText(/Undid change|Undone/);
+    await expect(row).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(grid.locator('[role="gridcell"] input')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a scrolled grid replaces a removed active record with a visible row", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active record pass runs once");
+    const errors = await boot(page, { fixture: "bulk" });
+    const grid = page.getByTestId("grid-scroll");
+    await grid.evaluate((element) => {
+      element.scrollTop = 60 * 40;
+    });
+    await settle(page);
+    const cell = grid.locator('[role="gridcell"][aria-colindex="2"]').nth(10);
+    await cell.click();
+    await expect(grid).toBeFocused();
+    const id = Number((await cell.getAttribute("id"))?.split("-")[2]);
+    await page.evaluate(async (target) => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import("../src/store");
+      await useStore.getState().deleteRecord(target);
+    }, id);
+    await expect(grid.locator(`#grid-cell-${id}-0`)).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(grid.locator('[role="gridcell"] input')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a new filter shows no count until its own page lands", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filtered total pass runs once");
+    const errors = await boot(page);
+    const status = page.getByTestId("status-bar");
+    const filter = page.locator(".table-filter input");
+    await filter.fill("Hiraya");
+    await expect(status).toContainText("1 match");
+
+    const pending = await pauseFixtureCall(page, "pageRows");
+    await filter.fill("Studio");
+    await pending.started();
+    await expect(status).toContainText("Filtering…");
+    await expect(status).not.toContainText("1 match");
+    await pending.release();
+    await expect(status).toContainText(/\d+ match/);
+
+    const failing = await pauseFixtureCall(page, "pageRows", "SLAB_E_INTERNAL");
+    await filter.fill("Northlight");
+    await failing.started();
+    await failing.release();
+    await expect(page.getByText("Couldn't refresh records.", { exact: false })).toBeVisible();
+    await expect(status).not.toContainText("match");
+    expect(errors).toEqual([]);
+  });
+
+  test("the palette offers redo after undoing the first table", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "palette history pass runs once");
+    const errors = await boot(page, { fixture: "empty" });
+    await page.evaluate(async () => {
+      const { useStore } = (await import("/src/store.ts")) as typeof import("../src/store");
+      await useStore.getState().createTable({ name: "Notes", columns: [] });
+    });
+    await expect(page.getByTestId("empty-workspace")).toBeHidden();
+    await runHistoryAction(page, "undo");
+    await expect(page.getByTestId("empty-workspace")).toBeVisible();
+    await page.keyboard.press("Meta+k");
+    await expect(page.getByRole("option", { name: /Redo last change/ })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("a save started before reselecting a record cannot claim a newer save", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "save ordering pass runs once");
+    const errors = await boot(page, { fixture: "bulk" });
+    await openInspector(page);
+    const inspector = page.getByTestId("inspector");
+    const status = inspector.locator(".save-status");
+    const select = inspector.getByRole("combobox", { name: "Status", exact: true });
+    const rows = page.getByTestId("grid-row");
+    const heading = inspector.locator(".record-id");
+    const first = await heading.textContent();
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.updateRow;
+      Reflect.set(api, "updateRow", async () => {
+        Reflect.set(api, "updateRow", original);
+        await new Promise<void>((resolve) => {
+          window.__slabTestReleaseFixtureCall = resolve;
+        });
+        throw new SlabError("SLAB_E_INTERNAL", "The record could not be saved.");
+      });
+    });
+
+    await select.selectOption("Paid");
+    await page.waitForFunction(() => Boolean(window.__slabTestReleaseFixtureCall));
+    await rows.nth(1).click();
+    await expect(heading).not.toHaveText(first ?? "");
+    await rows.first().click();
+    await expect(heading).toHaveText(first ?? "");
+    await select.selectOption("Overdue");
+    await expect(status).toHaveText("Saved");
+    await page.evaluate(() => window.__slabTestReleaseFixtureCall?.());
+    await settle(page);
+    await expect(status).toHaveText("Saved");
+    expect(errors).toEqual([]);
+  });
+
+  test("a field's new save replaces its old failure", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "save recovery pass runs once");
+    const errors = await boot(page);
+    await openInspector(page);
+    const inspector = page.getByTestId("inspector");
+    const status = inspector.locator(".save-status");
+    const name = inspector.getByRole("textbox", { name: "Name", exact: true }).first();
+    const notes = inspector.locator('.record-form textarea[aria-label="Notes"]');
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.updateRow;
+      Reflect.set(api, "updateRow", async () => {
+        Reflect.set(api, "updateRow", original);
+        throw new SlabError("SLAB_E_INTERNAL", "The record could not be saved.");
+      });
+    });
+
+    await name.fill("First try");
+    await name.press("Tab");
+    await expect(status).toContainText("Not saved");
+    const call = await pauseFixtureCall(page, "updateRow");
+    await name.fill("Second try");
+    await name.press("Tab");
+    await call.started();
+    await notes.fill("Saved while the name is pending.");
+    await notes.press("Tab");
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const { useStore } = (await import("/src/store.ts")) as typeof import(
+            "../src/store"
+          );
+          return JSON.stringify(useStore.getState().bundle?.record.values["Notes"]);
+        }),
+      )
+      .toContain("Saved while the name is pending.");
+    await expect(status).toHaveText("Saving…");
+    await call.release();
+    await expect(status).toHaveText("Saved");
+    await expect(inspector.locator(".record-heading h2")).toHaveText("Second try");
+    expect(errors).toEqual([]);
+  });
+
+  test("a failed reload after clearing a filter drops the filtered total", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "filtered total pass runs once");
+    const errors = await boot(page);
+    const status = page.getByTestId("status-bar");
+    const unfiltered = (await status.textContent())?.match(/\d[\d,]* rows?/)?.[0] ?? "";
+    expect(unfiltered).not.toBe("");
+    const filter = page.locator(".table-filter input");
+    await filter.fill("Hiraya");
+    await expect(status).toContainText("1 match");
+    await page.evaluate(async () => {
+      const { api, SlabError } = (await import("/src/api.ts")) as typeof import(
+        "../src/api"
+      );
+      const original = api.pageRows;
+      Reflect.set(api, "pageRows", async () => {
+        Reflect.set(api, "pageRows", original);
+        throw new SlabError("SLAB_E_INTERNAL", "The page could not be read.");
+      });
+    });
+    await filter.press("Escape");
+    await expect(page.getByText("Couldn't refresh records.", { exact: false })).toBeVisible();
+    await expect(status).toContainText(unfiltered);
+    expect(errors).toEqual([]);
+  });
+
+  test("an older audit reload cannot replace a newer one", async ({ page }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "audit reload pass runs once");
+    const errors = await boot(page);
+    await createNamedRecord(page, "Overlap one");
+    await createNamedRecord(page, "Overlap two");
+    await page.keyboard.press("Meta+4");
+    const drawer = page.getByTestId("audit-drawer");
+    await expect(drawer).toBeVisible();
+    // The first reload answers last, with a page that predates the newest entry.
+    await page.evaluate(async () => {
+      const { api } = (await import("/src/api.ts")) as typeof import("../src/api");
+      const original = api.auditEntries;
+      Reflect.set(api, "auditEntries", async (...args: Parameters<typeof original>) => {
+        Reflect.set(api, "auditEntries", original);
+        const entries = await original(...args);
+        await new Promise<void>((resolve) => {
+          window.__slabTestReleaseFixtureCall = resolve;
+        });
+        return entries.slice(1);
+      });
+    });
+
+    await drawer.getByRole("button", { name: "Undo" }).click();
+    await page.waitForFunction(() => Boolean(window.__slabTestReleaseFixtureCall));
+    await drawer.getByRole("button", { name: "Undo" }).click();
+    await settle(page);
+    const entries = drawer.locator(".audit-entry");
+    const newest = await entries.first().textContent();
+    const count = await entries.count();
+    await page.evaluate(() => window.__slabTestReleaseFixtureCall?.());
+    await settle(page);
+    await expect(entries).toHaveCount(count);
+    await expect(entries.first()).toHaveText(newest ?? "");
     expect(errors).toEqual([]);
   });
 });

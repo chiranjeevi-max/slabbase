@@ -44,6 +44,8 @@ export interface AppStore {
   resolvedTheme: ResolvedTheme;
   appearanceOpen: boolean;
   formStatus: FormStatus | null;
+  /** Unsaved Form Studio layouts keyed by `table|layoutId`. */
+  formDrafts: Record<string, Layout>;
   toast: Toast | null;
 
   activeTable: string | null;
@@ -53,8 +55,10 @@ export interface AppStore {
   rows: SlabRecord[];
   nextCursor: PageQuery["cursor"];
   hasMore: boolean;
+  totalRows: number | null;
   elapsedMs: number;
   loadingRows: boolean;
+  pageError: string | null;
   sort: SortSpec[];
   filters: Filter[];
   filterColumn: string;
@@ -78,6 +82,8 @@ export interface AppStore {
   printOpen: boolean;
   auditOpen: boolean;
   audit: AuditEntry[];
+  /** The last audit page was full, so older entries may exist. */
+  auditHasMore: boolean;
   saveTick: number;
   historyTick: number;
   integrity: string;
@@ -85,8 +91,8 @@ export interface AppStore {
   integrityCheckedAt: number | null;
 
   initialize: () => Promise<void>;
-  openWorkspace: (path: string) => Promise<void>;
-  createWorkspace: (path: string, name: string) => Promise<void>;
+  openWorkspace: (path: string) => Promise<boolean>;
+  createWorkspace: (path: string, name: string) => Promise<boolean>;
   loadSample: () => Promise<void>;
   closeWorkspace: () => Promise<void>;
 
@@ -153,6 +159,7 @@ export interface AppStore {
   saveLayout: (layout: Layout) => Promise<Layout | null>;
 
   openAudit: () => Promise<void>;
+  loadOlderAudit: () => Promise<void>;
   closeAudit: () => void;
   backup: (path: string) => Promise<boolean>;
   checkIntegrity: () => Promise<void>;

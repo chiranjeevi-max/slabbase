@@ -32,7 +32,9 @@ export type IconName =
   | "keyboard"
   | "panelRight"
   | "sidebar"
-  | "copy";
+  | "copy"
+  | "alert"
+  | "more";
 
 const paths: Record<IconName, ReactElement> = {
   table: (
@@ -131,6 +133,19 @@ const paths: Record<IconName, ReactElement> = {
     <>
       <rect x="5" y="5" width="8" height="8" rx="1.5" />
       <path d="M3 10.5V4a1.5 1.5 0 0 1 1.5-1.5H10" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M8 2.2 1.9 13h12.2L8 2.2Z" />
+      <path d="M8 6v3.2M8 11.4h.01" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="3.2" cy="8" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="12.8" cy="8" r=".9" fill="currentColor" stroke="none" />
     </>
   ),
 };

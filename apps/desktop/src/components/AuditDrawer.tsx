@@ -8,6 +8,8 @@ import { Icon } from "./Icons";
 export function AuditDrawer() {
   const open = useStore((state) => state.auditOpen);
   const audit = useStore((state) => state.audit);
+  const hasMore = useStore((state) => state.auditHasMore);
+  const loadOlder = useStore((state) => state.loadOlderAudit);
   const undoState = useStore((state) => state.undoState);
   const close = useStore((state) => state.closeAudit);
   const drawerRef = useRef<HTMLElement>(null);
@@ -67,8 +69,11 @@ export function AuditDrawer() {
           {audit.map((entry) => (
             <div className="audit-entry" key={entry.id}>
               <div className="audit-top">
-                <span className={`badge ${entry.schema_change ? "info" : "neutral"}`}>
-                  {entry.operation}
+                <span
+                  className={`badge ${entry.schema_change ? "info" : "neutral"}`}
+                  title={entry.operation}
+                >
+                  {operationLabel(entry.operation)}
                 </span>
                 <span className="audit-time">{formatTimestamp(entry.timestamp_ms)}</span>
               </div>
@@ -80,11 +85,37 @@ export function AuditDrawer() {
               </div>
             </div>
           ))}
+          {hasMore && (
+            <div className="audit-more">
+              <button type="button" className="button compact" onClick={() => void loadOlder()}>
+                Show Older Entries
+              </button>
+            </div>
+          )}
         </div>
         <footer className="drawer-footer">
-          <span>Append-only deltas committed with each write.</span>
+          <span>Every change is recorded here.</span>
         </footer>
       </aside>
     </div>
   );
+}
+
+function operationLabel(operation: string): string {
+  const labels: Record<string, string> = {
+    create_table: "Created table",
+    rename_table: "Renamed table",
+    drop_table: "Deleted table",
+    add_column: "Added column",
+    rename_column: "Renamed column",
+    drop_column: "Deleted column",
+    create_relation: "Created relation",
+    drop_relation: "Deleted relation",
+    insert_row: "Added record",
+    update_row: "Updated record",
+    delete_row: "Deleted record",
+    restore: "Restored revision",
+    import: "Imported records",
+  };
+  return labels[operation] ?? operation.replaceAll("_", " ");
 }

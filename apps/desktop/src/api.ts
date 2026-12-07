@@ -80,6 +80,7 @@ function requestedFixture(): FixtureMode | null {
   if (value === "design-studio") return "full";
   if (value === "empty") return "empty";
   if (value === "stress") return "stress";
+  if (value === "bulk") return "bulk";
   return null;
 }
 

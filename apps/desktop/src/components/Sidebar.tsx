@@ -159,9 +159,17 @@ export function Sidebar({
             <button
               type="button"
               className="icon-control tiny"
-              title="New form"
-              aria-label="New form"
+              title={
+                (schema?.tables.length ?? 0) > 0 ? "New form" : "Create a table first"
+              }
+              aria-label={
+                (schema?.tables.length ?? 0) > 0 ? "New form" : "Create a table first"
+              }
               onClick={() => {
+                if ((schema?.tables.length ?? 0) === 0) {
+                  openSchema("table");
+                  return;
+                }
                 setView("form");
                 closeOverlay();
               }}
@@ -191,7 +199,7 @@ export function Sidebar({
             ))}
             {layouts.length === 0 && (
               <p className="source-empty">
-                {activeTable ? "No forms for this table" : "Select a table"}
+                {activeTable ? "No forms for this table" : "Create a table first"}
               </p>
             )}
           </div>
