@@ -2,7 +2,9 @@ import { firstEditableColumn, layoutFor, workspaceActions } from "./storeWorkspa
 import { schemaActions } from "./storeSchema";
 import { recordActions } from "./storeRecords";
 import { create } from "zustand";
-import { api, frameRecords, isCancelledError, SlabError } from "./api";
+import { api, SlabError } from "./api";
+import { createRowView, EMPTY_ROW_VIEW } from "./rowView";
+import { isComputedColumn } from "./types";
 import {
   applyAppearance,
   initialAppearance,
@@ -10,18 +12,12 @@ import {
   resolveTheme,
   saveAppearance,
 } from "./appearance";
-import type {
-  Filter,
-  PageQuery,
-  SortSpec,
-  UndoState,
-} from "./bindings";
+import type { Filter, PageQuery, SortSpec, UndoState } from "./bindings";
 
 import type { AppStore, Tone, Toast } from "./storeTypes";
 
 export type { AppStore, FormStatus, Tone, Toast } from "./storeTypes";
-
-const PAGE_SIZE = 200;
+export { appliedFilterText, rowTotal } from "./rowView";
 
 const EMPTY_UNDO: UndoState = {
   can_undo: false,
@@ -31,7 +27,6 @@ const EMPTY_UNDO: UndoState = {
   depth: 0,
 };
 
-let pageRequest = 0;
 const inspectorRequest = { token: 0 };
 let toastCounter = 0;
 
@@ -41,36 +36,37 @@ function describeError(error: unknown): { message: string; code?: string } {
   return { message: "Unexpected failure" };
 }
 
-// Filtered counts come only from the page. Table metadata counts every row,
-// so it stands in only for an unfiltered view. Null means the applied filter
-// has no count yet: the loaded rows may still belong to the previous query.
-export function rowTotal(state: AppStore): number | null {
-  if (state.totalRows !== null) return state.totalRows;
-  if (state.filters.length > 0) return null;
-  return (
-    state.info?.tables.find((table) => table.name === state.activeTable)?.rowCount ??
-    state.rows.length
-  );
-}
-
 export function errorText(error: unknown): string {
   const described = describeError(error);
   return described.code ? `${described.code}: ${described.message}` : described.message;
 }
 
-export function pageQueryFor(
-  state: Pick<AppStore, "activeTable" | "sort" | "filters">,
-  cursor: PageQuery["cursor"] = null,
-  limit = PAGE_SIZE,
-): PageQuery {
+/** The current Query, as a bounded walk for export and print. */
+export function exportQuery(state: Pick<AppStore, "activeTable" | "sort" | "filters">): PageQuery {
   return {
     table: state.activeTable ?? "",
-    limit,
-    cursor,
+    limit: 500,
+    cursor: null,
     sort: state.sort,
     filters: state.filters,
     search: null,
   };
+}
+
+/**
+ * The column the filter box searches: the user's pick for this table, else
+ * the applied filter's column, else the table's first filterable column.
+ * "id" is only the fallback for a table with nothing else to filter.
+ */
+export function filterColumnFor(state: AppStore): string {
+  const fallback = state.filters[0]?.column ?? firstEditableColumn(state.schema, state.activeTable);
+  const choice = state.filterChoice;
+  if (!choice || choice.table !== state.activeTable || choice.column === "id") return fallback;
+  const columns = state.schema?.tables.find((table) => table.name === state.activeTable)?.columns;
+  const filterable = columns?.some(
+    (column) => column.name === choice.column && !isComputedColumn(column),
+  );
+  return filterable ? choice.column : fallback;
 }
 
 export const useStore = create<AppStore>((set, get) => {
@@ -87,66 +83,12 @@ export const useStore = create<AppStore>((set, get) => {
     notify("error", described.message, described.code);
   };
 
-  const loadFirstPage = async () => {
-    const state = get();
-    if (!state.activeTable) {
-      set({
-        rows: [],
-        hasMore: false,
-        nextCursor: null,
-        totalRows: null,
-        elapsedMs: 0,
-        loadingRows: false,
-        pageError: null,
-      });
-      return;
-    }
-    const token = ++pageRequest;
-    set({ loadingRows: true, pageError: null });
-    try {
-      const query: PageQuery = {
-        table: state.activeTable,
-        limit: PAGE_SIZE,
-        cursor: null,
-        sort: state.sort,
-        filters: state.filters,
-        search: null,
-      };
-      const page = await api.pageRows(query);
-      if (token !== pageRequest) return;
-      set({
-        rows: frameRecords(page),
-        nextCursor: page.next_cursor,
-        hasMore: page.next_cursor !== null,
-        totalRows: page.total_rows,
-        elapsedMs: page.elapsed_ms,
-        indexHint: page.index_hint,
-        loadingRows: false,
-        pageError: null,
-      });
-    } catch (error) {
-      if (token !== pageRequest) return;
-      set({ loadingRows: false });
-      if (isCancelledError(error)) return;
-      // The grid owns this failure: a persistent inline bar with Retry is
-      // clearer than a transient toast that competes with it. Keep the stable
-      // error code out of the sentence; the UI reports the cause in plain text.
-      set({ pageError: describeError(error).message });
-    }
-  };
+  const rows = createRowView(get, set, (query) => api.pageRows(query));
 
   return {
-    ...recordActions({ set, get, notify, notifyError, inspectorRequest, loadFirstPage }),
-    ...schemaActions({ set, get, notify, notifyError }),
-    ...workspaceActions({
-      set,
-      get,
-      notify,
-      notifyError,
-      inspectorRequest,
-      invalidatePage: () => { pageRequest += 1; },
-      loadFirstPage,
-    }),
+    ...recordActions({ set, get, notify, notifyError, inspectorRequest, rows }),
+    ...schemaActions({ set, get, notify, notifyError, rows }),
+    ...workspaceActions({ set, get, notify, notifyError, rows }),
     info: null,
     schema: null,
     booting: true,
@@ -158,22 +100,11 @@ export const useStore = create<AppStore>((set, get) => {
     formDrafts: {},
     toast: null,
 
-    activeTable: null,
+    ...EMPTY_ROW_VIEW,
     activeLayoutId: null,
     view: "table",
     inspectorOpen: false,
-    rows: [],
-    nextCursor: null,
-    hasMore: false,
-    totalRows: null,
-    elapsedMs: 0,
-    loadingRows: false,
-    pageError: null,
-    sort: [],
-    filters: [],
-    filterColumn: "id",
-    filterText: "",
-    indexHint: null,
+    filterChoice: null,
 
     selectedId: null,
     bundle: null,
@@ -221,32 +152,9 @@ export const useStore = create<AppStore>((set, get) => {
         if (state.view !== "table") get().setView("table");
         return;
       }
-      inspectorRequest.token += 1;
-      set({
-        activeTable: table,
-        activeLayoutId: layoutFor(state.schema, table)?.id ?? null,
-        selectedId: null,
-        bundle: null,
-        bundleTable: null,
-        creating: false,
-        rows: [],
-        nextCursor: null,
-        hasMore: true,
-        totalRows: null,
-        loadingRows: false,
-        pageError: null,
-        sort: [],
-        filters: [],
-        filterText: "",
-        indexHint: null,
-        filterColumn: firstEditableColumn(state.schema, table),
-        view: "table",
-        inspectorOpen: false,
-        historyOpen: false,
-        historyLoading: false,
-        recordHistory: [],
-      });
-      await loadFirstPage();
+      get().closeRecord();
+      set({ activeLayoutId: layoutFor(state.schema, table)?.id ?? null, view: "table" });
+      await rows.changeQuery({ activeTable: table });
     },
 
     selectLayout: (id) => {
@@ -269,96 +177,48 @@ export const useStore = create<AppStore>((set, get) => {
     setInspectorOpen: (open) => set({ inspectorOpen: open }),
 
     setSort: async (column) => {
-      const state = get();
-      const current = state.sort[0];
+      const current = get().sort[0];
       const sort: SortSpec[] =
         current?.column === column
           ? [{ column, direction: current.direction === "asc" ? "desc" : "asc" }]
           : [{ column, direction: "asc" }];
-      set({ sort });
-      await get().loadFirstPage();
+      await rows.changeQuery({ sort });
     },
 
-    setFilterColumn: (column) => set({ filterColumn: column }),
+    setFilterColumn: (column) => {
+      const table = get().activeTable;
+      if (table) set({ filterChoice: { table, column } });
+    },
 
     applyFilter: async (text) => {
-      const state = get();
-      const filters: Filter[] = text.trim()
-        ? [
-            {
-              column: state.filterColumn,
-              op: "contains",
-              // The box may hold stray spaces; match what the user means.
-              value: { Text: text.trim() },
-            },
-          ]
+      // The box may hold stray spaces; match what the user means.
+      const value = text.trim();
+      const filters: Filter[] = value
+        ? [{ column: filterColumnFor(get()), op: "contains", value: { Text: value } }]
         : [];
-      // The kept total counted the previous filter.
-      set({ filters, filterText: text, totalRows: null });
-      await get().loadFirstPage();
+      await rows.changeQuery({ filters });
     },
 
-    clearFilter: async () => {
-      set({ filters: [], filterText: "", totalRows: null });
-      await get().loadFirstPage();
-    },
+    clearFilter: () => rows.changeQuery({ filters: [] }),
 
-    loadFirstPage,
+    refreshRows: rows.refresh,
 
     applyIndexHint: async () => {
-      const state = get();
-      const hint = state.indexHint;
+      const hint = get().indexHint;
       if (!hint) return;
       try {
         await api.createIndex(hint.table, hint.column);
-        set({ indexHint: null });
-        await get().loadFirstPage();
+        rows.dismissIndexHint();
+        await rows.refresh();
         notify("success", `Index created on ${hint.column}`);
       } catch (error) {
         notifyError(error);
       }
     },
 
-    dismissIndexHint: () => set({ indexHint: null }),
+    dismissIndexHint: rows.dismissIndexHint,
 
-    loadMore: async () => {
-      const state = get();
-      if (!state.activeTable || state.loadingRows || !state.hasMore) return;
-      const token = pageRequest;
-      const query: PageQuery = {
-        table: state.activeTable,
-        limit: PAGE_SIZE,
-        cursor: state.nextCursor,
-        sort: state.sort,
-        filters: state.filters,
-        search: null,
-      };
-      set({ loadingRows: true, pageError: null });
-      try {
-        const page = await api.pageRows(query);
-        if (token !== pageRequest) return;
-        set((current) => {
-          const seen = new Set(current.rows.map((row) => row.id));
-          const appended = frameRecords(page).filter((row) => !seen.has(row.id));
-          return {
-            rows: [...current.rows, ...appended],
-            nextCursor: page.next_cursor,
-            hasMore: page.next_cursor !== null,
-            // Storage counts matches on the first page only.
-            totalRows: page.total_rows ?? current.totalRows,
-            loadingRows: false,
-            pageError: null,
-            elapsedMs: page.elapsed_ms,
-            indexHint: page.index_hint ?? current.indexHint,
-          };
-        });
-      } catch (error) {
-        if (token !== pageRequest) return;
-        set({ loadingRows: false });
-        if (isCancelledError(error)) return;
-        set({ pageError: describeError(error).message });
-      }
-    },
+    loadMore: rows.loadMore,
 
     setPaletteOpen: (open) => set({ paletteOpen: open }),
     setSchemaOpen: (open) => set({ schemaOpen: open }),

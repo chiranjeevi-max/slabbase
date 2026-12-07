@@ -4,7 +4,7 @@ import type { Layout, PrintOptionsDto, Table } from "../bindings";
 import { api } from "../api";
 import { useFocusTrap } from "../focus";
 import { usePresence } from "../presence";
-import { errorText, pageQueryFor, useStore } from "../store";
+import { errorText, exportQuery, useStore } from "../store";
 import { Icon } from "./Icons";
 
 export function PrintDialog() {
@@ -65,7 +65,7 @@ export function PrintDialog() {
       } else {
         const result = await api.renderTableHtml(
           activeTable,
-          pageQueryFor(useStore.getState(), null, 500),
+          exportQuery(useStore.getState()),
           options,
         );
         setHtml(result.html);
@@ -98,7 +98,7 @@ export function PrintDialog() {
         const result = await api.exportTablePdf(
           path,
           activeTable,
-          pageQueryFor(useStore.getState(), null, 500),
+          exportQuery(useStore.getState()),
           options,
         );
         if (result.truncated) {

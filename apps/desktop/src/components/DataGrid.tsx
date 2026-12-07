@@ -11,7 +11,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import type { Column, Table } from "../bindings";
 import { api } from "../api";
 import { DENSITY_ROW_HEIGHT } from "../appearance";
-import { pageQueryFor, rowTotal, useStore } from "../store";
+import { appliedFilterText, exportQuery, filterColumnFor, rowTotal, useStore } from "../store";
 import { useMenuKeyboard } from "../focus";
 import { confirmDestructive } from "../native";
 import { cellText, columnTypeGlyph, isComputedColumn, isNull, isNumericColumn } from "../types";
@@ -48,7 +48,7 @@ export function DataGrid() {
     });
     if (!path) return;
     const state = useStore.getState();
-    const query = pageQueryFor(state, null, 500);
+    const query = exportQuery(state);
     try {
       if (kind === "csv") await api.exportCsv(path, query);
       else if (kind === "json") await api.exportJson(path, query);
@@ -93,7 +93,7 @@ export function DataGrid() {
           <button
             type="button"
             className="button compact"
-            onClick={() => void useStore.getState().loadFirstPage()}
+            onClick={() => void useStore.getState().refreshRows()}
           >
             Retry
           </button>
@@ -116,8 +116,8 @@ export function DataGrid() {
 
 function useGridViewport(rowHeight: number) {
   const activeTable = useStore((state) => state.activeTable);
-  const filterText = useStore((state) => state.filterText);
-  const sort = useStore((state) => state.sort);
+  const filterText = useStore(appliedFilterText);
+  const queryGeneration = useStore((state) => state.queryGeneration);
   const rows = useStore((state) => state.rows);
   const selectRow = useStore((state) => state.selectRow);
   const inspectorOpen = useStore((state) => state.inspectorOpen);
@@ -153,13 +153,13 @@ function useGridViewport(rowHeight: number) {
       window.clearTimeout(selectTimer.current);
       selectTimer.current = null;
     }
-    // A table, filter, or sort change replaces the loaded rows and returns to
-    // the top, so the active cell starts over.
+    // A Query change replaces the loaded rows and returns to the top, so the
+    // active cell starts over. A Refresh keeps both.
     setEditing(null);
     setActive(null);
     setScrollTop(0);
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [activeTable, filterText, sort]);
+  }, [queryGeneration]);
 
   // An undo or refresh can remove the active record while the grid keeps
   // focus, and no focus event follows. Move the cell to the first fully
@@ -178,8 +178,10 @@ function useGridViewport(rowHeight: number) {
 
   // Only an applied filter replaces the box's text. A sort must not wipe a
   // query the user is still typing.
+  // The applied text is trimmed; keep the draft's spaces while they mean the
+  // same query, or typing "a b" would lose its space mid-word.
   useEffect(() => {
-    setFilterDraft(filterText);
+    setFilterDraft((draft) => (draft.trim() === filterText ? draft : filterText));
   }, [activeTable, filterText]);
 
   useEffect(() => {
@@ -560,9 +562,9 @@ function GridStatus({
   error: string | null;
 }) {
   const beginCreate = useStore((state) => state.beginCreate);
-  const filterText = useStore((state) => state.filterText);
+  const filterText = useStore(appliedFilterText);
   const clearFilter = useStore((state) => state.clearFilter);
-  const loadFirstPage = useStore((state) => state.loadFirstPage);
+  const refreshRows = useStore((state) => state.refreshRows);
   const rowCount = useStore((state) => state.rows.length);
 
   return (
@@ -581,7 +583,7 @@ function GridStatus({
           <button
             type="button"
             className="button primary"
-            onClick={() => void loadFirstPage()}
+            onClick={() => void refreshRows()}
           >
             Try Again
           </button>
@@ -711,8 +713,8 @@ function GridToolbar({
   setExportOpen: Dispatch<SetStateAction<boolean>>;
   exportTable: (kind: "csv" | "json" | "sql") => Promise<void>;
 }) {
-  const filterText = useStore((state) => state.filterText);
-  const filterColumn = useStore((state) => state.filterColumn);
+  const filterText = useStore(appliedFilterText);
+  const filterColumn = useStore(filterColumnFor);
   const setFilterColumn = useStore((state) => state.setFilterColumn);
   const applyFilter = useStore((state) => state.applyFilter);
   const clearFilter = useStore((state) => state.clearFilter);

@@ -1,6 +1,7 @@
 import type { StoreApi } from "zustand";
 import { api } from "./api";
 import type { Layout, Schema } from "./bindings";
+import type { RowView } from "./rowView";
 import type { AppStore } from "./storeTypes";
 import { isComputedColumn } from "./types";
 
@@ -59,6 +60,8 @@ const WORKSPACE_SCOPED_RESET = {
   integrityReport: null,
   integrityCheckedAt: null,
   formDrafts: {},
+  filterChoice: null,
+  view: "table",
 } satisfies Partial<AppStore>;
 
 export function workspaceActions({
@@ -66,17 +69,13 @@ export function workspaceActions({
   get,
   notify,
   notifyError,
-  inspectorRequest,
-  invalidatePage,
-  loadFirstPage,
+  rows,
 }: {
   set: StoreApi<AppStore>["setState"];
   get: StoreApi<AppStore>["getState"];
   notify: AppStore["notify"];
   notifyError: (error: unknown) => void;
-  inspectorRequest: { token: number };
-  invalidatePage: () => void;
-  loadFirstPage: AppStore["loadFirstPage"];
+  rows: RowView;
 }): Pick<AppStore,
   | "initialize"
   | "openWorkspace"
@@ -98,45 +97,24 @@ export function workspaceActions({
 
   return {
     initialize: async () => {
-      invalidatePage();
-      inspectorRequest.token += 1;
       auditEpoch += 1;
-      set({
-        ...WORKSPACE_SCOPED_RESET,
-        booting: true,
-        bundle: null,
-        bundleTable: null,
-        selectedId: null,
-        loadingRows: false,
-        pageError: null,
-      });
+      get().closeRecord();
+      rows.reset();
+      set({ ...WORKSPACE_SCOPED_RESET, booting: true });
       try {
         const info = await api.workspaceInfo();
         if (!info) {
-          set({ info: null, schema: null, booting: false, activeTable: null });
+          set({ info: null, schema: null, booting: false });
           return;
         }
         const schema = await api.getSchema();
         const undoState = await api.undoState();
-        const activeTable = firstTable(schema);
-        set({
-          info,
-          schema,
-          undoState,
-          booting: false,
-          activeTable,
-          activeLayoutId: layoutFor(schema, activeTable)?.id ?? null,
-          filterColumn: firstEditableColumn(schema, activeTable),
-          rows: [],
-          totalRows: null,
-          pageError: null,
-          selectedId: null,
-          bundle: null,
-          bundleTable: null,
-          creating: false,
-          inspectorOpen: false,
-        });
-        if (activeTable) await loadFirstPage();
+        set({ info, schema, undoState, booting: false });
+        // Reconcile picks the first table and starts its Query before its
+        // first await, so the layout below already sees that table.
+        const loading = rows.reconcile();
+        set({ activeLayoutId: layoutFor(schema, get().activeTable)?.id ?? null });
+        await loading;
       } catch (error) {
         set({ booting: false, info: null, schema: null });
         notifyError(error);
@@ -144,13 +122,11 @@ export function workspaceActions({
     },
 
     openWorkspace: async (path) => {
-      invalidatePage();
-      inspectorRequest.token += 1;
       set({ busy: true });
       try {
         await api.openWorkspace(path);
         rememberRecent(path);
-        set({ busy: false, view: "table", sort: [], filters: [], filterText: "", inspectorOpen: false });
+        set({ busy: false });
         await get().initialize();
         notify("success", "Workspace opened");
         return true;
@@ -165,13 +141,11 @@ export function workspaceActions({
     },
 
     createWorkspace: async (path, name) => {
-      invalidatePage();
-      inspectorRequest.token += 1;
       set({ busy: true });
       try {
         await api.createWorkspace(path, name);
         rememberRecent(path);
-        set({ busy: false, view: "table", sort: [], filters: [], filterText: "", inspectorOpen: false });
+        set({ busy: false });
         await get().initialize();
         notify("success", "Workspace created");
         return true;
@@ -183,12 +157,10 @@ export function workspaceActions({
     },
 
     loadSample: async () => {
-      invalidatePage();
-      inspectorRequest.token += 1;
       set({ busy: true });
       try {
         await api.loadSample();
-        set({ busy: false, view: "table", sort: [], filters: [], filterText: "", inspectorOpen: false });
+        set({ busy: false });
         await get().initialize();
         notify("success", "Sample studio loaded");
       } catch (error) {
@@ -198,26 +170,12 @@ export function workspaceActions({
     },
 
     closeWorkspace: async () => {
-      invalidatePage();
-      inspectorRequest.token += 1;
       auditEpoch += 1;
       try {
         await api.closeWorkspace();
-        set({
-          ...WORKSPACE_SCOPED_RESET,
-          info: null,
-          schema: null,
-          rows: [],
-          totalRows: null,
-          pageError: null,
-          bundle: null,
-          bundleTable: null,
-          selectedId: null,
-          activeTable: null,
-          view: "table",
-          inspectorOpen: false,
-          loadingRows: false,
-        });
+        get().closeRecord();
+        rows.reset();
+        set({ ...WORKSPACE_SCOPED_RESET, info: null, schema: null });
       } catch (error) {
         notifyError(error);
       }
