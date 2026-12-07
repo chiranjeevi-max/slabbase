@@ -39,6 +39,7 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 ### Fixed
 
 - Undoing or redoing a row edit after another process changed the same row now keeps lookup rollups and the audit before image exact.
+- Loading more rows after a sort or filter change whose first page failed no longer continues from the previous query's position.
 - Closing a workspace now clears the table's sort and filter, so the next workspace opens with an unsorted, unfiltered grid.
 - Report filtered table counts from the filtered page instead of the unfiltered table metadata, and distinguish `1 match` from `3 rows`.
 - Expose the virtualized table as an ARIA grid with row and column counts, sort state, row selection, and an active descendant.

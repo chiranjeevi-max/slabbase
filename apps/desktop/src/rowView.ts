@@ -127,13 +127,14 @@ export function createRowView(
       sort: next.sort ?? (tableChanged ? [] : state.sort),
       filters: next.filters ?? (tableChanged ? [] : state.filters),
       queryGeneration: state.queryGeneration + 1,
-      // The kept total counted the previous query. Rows of the same table
-      // stay on screen until the new page replaces them; another table's
-      // rows must not show at all.
+      // The kept total and cursor belong to the previous query: loading more
+      // must wait for the new first page. Rows of the same table stay on
+      // screen until that page replaces them; another table's rows must not
+      // show at all.
       totalRows: null,
-      ...(tableChanged
-        ? { rows: [], nextCursor: null, hasMore: false, indexHint: null, pageError: null }
-        : {}),
+      nextCursor: null,
+      hasMore: false,
+      ...(tableChanged ? { rows: [], indexHint: null, pageError: null } : {}),
     });
     return loadFirst();
   };

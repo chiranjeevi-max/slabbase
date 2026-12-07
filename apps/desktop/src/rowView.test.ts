@@ -33,9 +33,13 @@ function harness(initial: Partial<AppStore> = {}) {
   const set = (patch: Partial<AppStore> | ((s: AppStore) => Partial<AppStore>)) => {
     state = { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
   };
-  const pending: { query: PageQuery; resolve: (frame: PageFrame) => void }[] = [];
+  const pending: {
+    query: PageQuery;
+    resolve: (frame: PageFrame) => void;
+    reject: (error: Error) => void;
+  }[] = [];
   const pageRows = (query: PageQuery) =>
-    new Promise<PageFrame>((resolve) => pending.push({ query, resolve }));
+    new Promise<PageFrame>((resolve, reject) => pending.push({ query, resolve, reject }));
   const view = createRowView(get, set as never, pageRows);
   return { view, get, pending };
 }
@@ -57,6 +61,22 @@ describe("row view", () => {
     await done;
     expect(get().totalRows).toBe(1);
     expect(get().rows.map((row) => row.id)).toEqual([1]);
+  });
+
+  it("does not continue a new Query from the old one's cursor", async () => {
+    const { view, get, pending } = harness({
+      activeTable: "Clients",
+      nextCursor: { column: "id", value: { Integer: 200 }, row_id: 200 },
+      hasMore: true,
+    });
+    const done = view.changeQuery({
+      filters: [{ column: "name", op: "contains", value: { Text: "a" } }],
+    });
+    pending[0]!.reject(new Error("offline"));
+    await done;
+    expect(get().pageError).toBe("offline");
+    void view.loadMore();
+    expect(pending).toHaveLength(1);
   });
 
   it("keeps its place on a Refresh", async () => {

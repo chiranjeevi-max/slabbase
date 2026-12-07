@@ -68,7 +68,7 @@ Four internal readers open with `SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON
 
 Every filtered page registers the active `rusqlite::InterruptHandle` on the page `QueryCancel`, and full-text search registers on a dedicated search handle. Superseding a palette query therefore cannot interrupt a grid or portal page that is still loading. Registrations are token-scoped, so a query that finishes only removes its own handle, and an interrupt reaches every query still registered on that handle. Each workspace generation owns separate page and search handles, so an interrupt aimed at a previous workspace cannot reach the one now on screen. The shell calls `cancel_search` out of band, without taking the writer lock; the superseded SQLite statement returns `SQLITE_INTERRUPT`, which maps to the benign `SLAB_E_CANCELLED` code and never reaches an error toast.
 
-Writes follow one path. Every row write (insert, update, delete, import, restore, and the undo or redo of a row command) goes through `Workspace::write_rows`, which owns the transaction and hands the caller a `RowWrite`. Schema commands run the same steps in their own transaction.
+Writes follow one path. Every row write (insert, update, delete, import, restore, and the undo or redo of a row command) goes through `Workspace::write_rows`, which owns the transaction and hands the caller a `RowWrite`:
 
 1. Begin an immediate transaction.
 2. Load the schema under that lock, then validate against it and the formula DAG.
@@ -82,6 +82,8 @@ Writes follow one path. Every row write (insert, update, delete, import, restore
 
 Undo applies the inverse through the same path, so an undo is itself audited and can be redone.
 
+Schema commands are audited and undoable too, but they do not use `RowWrite`: each runs in its own immediate transaction and reads the schema just before taking that lock.
+
 Row updates read the before image and merge the patch inside the immediate write transaction. The computed record, audit entry, and undo command all reflect that write. An undone or redone update also starts from the row as stored under the lock rather than the before image it recorded, so an edit from another process in between cannot skew rollup deltas or the audit's before image.
 
 A failed change inside a `RowWrite` poisons its transaction: later changes are refused and the transaction cannot commit, even if the caller ignores the error.
@@ -94,7 +96,7 @@ Cascade deletes authorize the affected child tables inside the same write transa
 
 JSON preview lists columns in the order their keys first appear across rows.
 
-The CSV adapter strips a UTF-8 BOM before header mapping and reports ragged rows as row issues; `apply` treats those issues like conversion failures, so strict imports never silently drop or reinterpret a row. The JSON adapter distinguishes a clean end of stream from a value truncated at EOF by inspecting the final non-whitespace byte, and missing optional keys are nulls rather than row errors. `Workspace::import_rows` runs the whole production import in one immediate SQLite transaction. The caller streams bounded batches through `RowWrite::insert_rows`; an error from any batch or from the source rolls back every earlier row, and only a complete import commits and publishes its undo entries. FTS inserts use an append-only path; the former delete-then-insert on every new row made bulk import quadratic in the index size. The transaction lives inside that one call, so a caller cannot leave the writer inside an open import.
+The CSV adapter strips a UTF-8 BOM before header mapping and reports ragged rows as row issues; `apply` treats those issues like conversion failures, so strict imports never silently drop or reinterpret a row. The JSON adapter distinguishes a clean end of stream from a value truncated at EOF by inspecting the final non-whitespace byte, and missing optional keys are nulls rather than row errors. `Workspace::import_rows` runs the whole production import in one immediate SQLite transaction. The caller streams bounded batches through `RowWrite::insert_rows`; an error from any batch or from the source rolls back every earlier row, even if the caller handles it and carries on. Formulas of imported rows are evaluated once every batch is in, so a parent may precede the children its formulas count, and a row a later row makes unreadable does not commit. Only a complete import commits and publishes its undo entries. FTS inserts use an append-only path; the former delete-then-insert on every new row made bulk import quadratic in the index size. The transaction lives inside that one call, so a caller cannot leave the writer inside an open import.
 
 ### `slab-print`
 
@@ -131,7 +133,7 @@ A lookup column (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`) keeps a compact `(count, s
 
 Moving a child to another parent removes it from the old parent and adds it to the new one in the same transaction. Cascade deletes remove every contribution before deleting any deleted row's own parent state, so a grandchild cannot recreate a cache row for a parent that no longer exists. `SUM` and `AVG` replacements compute `total - old + new` in `i128` and narrow once, so a valid final total is not rejected because an intermediate step fell outside `i64`. `MIN` and `MAX` also adjust the cached non-NULL count across a NULL transition even when the extremum itself does not move. Formula columns remain virtual: they are evaluated in the Kahn order from `FormulaDag` when the record is read, so an affected parent's formulas use the refreshed rollup inputs without rescanning unrelated tables.
 
-Rollup state is a derived cache and the file can be edited by an external SQLite client between sessions, so opening a workspace clears `_slab_rollups`; the next read rebuilds only the parents it touches. Schema changes invalidate the cache the same way. Read-only replicas use an existing lookup cache entry but never write the cache; cache misses compute the lookup live, and the writer may populate the cache on a read or a mutation.
+Rollup state is a derived cache and the file can be edited by an external SQLite client between sessions, so opening a workspace clears `_slab_rollups`; the next read rebuilds only the parents it touches. Writes from such a client while the workspace is open bypass the cache, so its lookups stay stale until the next open. Schema changes invalidate the cache the same way. Read-only replicas use an existing lookup cache entry but never write the cache; cache misses compute the lookup live, and the writer may populate the cache on a read or a mutation.
 
 The apples-to-apples release benchmark compares the cached rollup against a cold full-table `SUM` over the same rows. At 10,000 children the cached read is 0.021 ms versus 0.303 ms for the cold scan, and the end-to-end child edit plus parent read is 0.169 ms versus 0.692 ms. At 100,000 children the cached read is 0.018 ms versus 3.701 ms, and the end-to-end edit is 0.199 ms versus 3.654 ms. The incremental path removes the per-child scan, so its cost stays flat as the relation grows.
 

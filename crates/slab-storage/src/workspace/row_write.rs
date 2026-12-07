@@ -39,6 +39,9 @@ pub struct RowWrite<'tx> {
     /// The newest applied commands, at most the undo stack holds; a bulk
     /// import keeps only the tail that undo could ever reach.
     applied: VecDeque<Command>,
+    /// Rows from [`RowWrite::insert_rows`] whose formulas are checked just
+    /// before commit, once every row of the write is in place.
+    unchecked: Vec<(&'tx Table, RowId)>,
     failed: bool,
 }
 
@@ -46,45 +49,40 @@ impl<'tx> RowWrite<'tx> {
     /// Inserts rows into `table` and returns their ids.
     ///
     /// Every row gets its own audit entry and undo command, as a single
-    /// insert would. A row whose formulas cannot be evaluated fails here, so
-    /// it never commits. Any error leaves the whole transaction unable to
-    /// commit, including rows from earlier calls.
+    /// insert would. Formulas are checked before commit rather than per row,
+    /// so a parent may arrive before the children its formulas count. Any
+    /// error, even one the caller handles, leaves the whole transaction unable
+    /// to commit, including rows from earlier calls.
     pub fn insert_rows(
         &mut self,
         table: &str,
         rows: &[RowData],
     ) -> Result<Vec<RowId>, StorageError> {
-        // Policy first: a denied table must not reveal whether it exists.
-        check_table_policy(self.policy, table)?;
-        let has_computed = self
-            .table(table)?
-            .columns
-            .iter()
-            .any(|column| column.ty.is_computed());
-        let mut ids = Vec::with_capacity(rows.len());
-        for values in rows {
-            let id = self.insert(table, values)?;
-            if has_computed {
-                self.compute(table, id)?;
+        self.guard(|write| {
+            // Policy first: a denied table must not reveal whether it exists.
+            check_table_policy(write.policy, table)?;
+            let definition = write.table(table)?;
+            let has_computed = definition
+                .columns
+                .iter()
+                .any(|column| column.ty.is_computed());
+            let mut ids = Vec::with_capacity(rows.len());
+            for values in rows {
+                let id = write.insert_new(table, values)?;
+                if has_computed {
+                    write.unchecked.push((definition, id));
+                }
+                ids.push(id);
             }
-            ids.push(id);
-        }
-        Ok(ids)
+            Ok(ids)
+        })
     }
 
     /// Inserts a new row and returns its id.
     pub(super) fn insert(&mut self, table: &str, values: &RowData) -> Result<RowId, StorageError> {
         self.guard(|write| {
             check_table_policy(write.policy, table)?;
-            let values = prepare_row(write.table(table)?, values, None, true)?;
-            let row = write.insert_record(table, Record { id: 0, values }, &[])?;
-            let id = row.id;
-            write.audit_edit(Command::InsertRow {
-                table: table.to_owned(),
-                row,
-                children: Vec::new(),
-            })?;
-            Ok(id)
+            write.insert_new(table, values)
         })
     }
 
@@ -195,15 +193,23 @@ impl<'tx> RowWrite<'tx> {
     /// Reads a row with its formulas and lookups from this transaction, as
     /// the read policy lets the caller see it.
     pub(super) fn read_back(&mut self, table: &str, id: RowId) -> Result<Record, StorageError> {
-        let mut record = self.compute(table, id)?;
-        redact_record(self.policy, self.table(table)?, &mut record);
-        Ok(record)
+        self.guard(|write| {
+            let definition = write.table(table)?;
+            let mut record =
+                read_computed_record(write.tx, write.schema, &write.dag, definition, id)?;
+            redact_record(write.policy, definition, &mut record);
+            Ok(record)
+        })
     }
 
-    /// Evaluates a row's formulas and lookups; fails when one cannot be read.
-    fn compute(&mut self, table: &str, id: RowId) -> Result<Record, StorageError> {
+    /// Evaluates the formulas of every row [`RowWrite::insert_rows`] added,
+    /// so no row commits in a state its formulas cannot be read.
+    fn check_formulas(&mut self) -> Result<(), StorageError> {
         self.guard(|write| {
-            read_computed_record(write.tx, write.schema, &write.dag, write.table(table)?, id)
+            for (definition, id) in std::mem::take(&mut write.unchecked) {
+                read_computed_record(write.tx, write.schema, &write.dag, definition, id)?;
+            }
+            Ok(())
         })
     }
 
@@ -226,6 +232,18 @@ impl<'tx> RowWrite<'tx> {
         let outcome = change(self);
         self.failed = outcome.is_err();
         outcome
+    }
+
+    fn insert_new(&mut self, table: &str, values: &RowData) -> Result<RowId, StorageError> {
+        let values = prepare_row(self.table(table)?, values, None, true)?;
+        let row = self.insert_record(table, Record { id: 0, values }, &[])?;
+        let id = row.id;
+        self.audit_edit(Command::InsertRow {
+            table: table.to_owned(),
+            row,
+            children: Vec::new(),
+        })?;
+        Ok(id)
     }
 
     fn current(&self, table: &str, id: RowId) -> Result<Record, StorageError> {
@@ -362,15 +380,12 @@ impl Workspace {
             hlc,
             dag,
             applied: VecDeque::new(),
+            unchecked: Vec::new(),
             failed: false,
         };
         let value = work(&mut write)?;
-        if write.failed {
-            return Err(StorageError::Command(
-                "a change in this transaction failed, so none of it was committed".into(),
-            )
-            .into());
-        }
+        // Refused if any change failed, even one `work` caught and ignored.
+        write.check_formulas()?;
         let applied = Vec::from(std::mem::take(&mut write.applied));
         tx.commit().map_err(StorageError::from)?;
         Ok((value, applied))

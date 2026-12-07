@@ -1492,3 +1492,87 @@ fn an_import_that_writes_nothing_keeps_redo() {
     );
     workspace.redo().expect("redo");
 }
+
+fn add_formula(workspace: &mut Workspace, table: &str, name: &str, expression: &str) {
+    workspace
+        .add_column(
+            table,
+            &ColumnDraft {
+                name: name.into(),
+                ty: ColumnType::Formula {
+                    expression: expression.into(),
+                },
+                required: false,
+                unique: false,
+                default: None,
+            },
+        )
+        .expect("formula");
+}
+
+fn line(invoice: i64) -> RowData {
+    row(&[
+        ("Invoice", Value::Integer(invoice)),
+        ("Label", Value::from("line")),
+        ("Amount", Value::Integer(10)),
+    ])
+}
+
+#[test]
+fn import_checks_formulas_once_every_row_is_in() {
+    let directory = tempfile::TempDir::new().expect("tempdir");
+    let (path, mut workspace) = rollup_workspace(&directory);
+    add_formula(&mut workspace, "Invoices", "Share", "1 / Lines");
+
+    workspace
+        .import_rows(|writer| {
+            let invoice =
+                writer.insert_rows("Invoices", &[row(&[("Number", Value::from("A"))])])?[0];
+            writer.insert_rows("Items", &[line(invoice)])
+        })
+        .expect("a parent is valid once its children are imported");
+    assert_eq!(count_rows(&path, "Items"), 1);
+}
+
+#[test]
+fn import_rejects_a_row_that_a_later_row_breaks() {
+    let directory = tempfile::TempDir::new().expect("tempdir");
+    let (path, mut workspace) = rollup_workspace(&directory);
+    add_formula(&mut workspace, "Invoices", "Headroom", "1 / (1 - Lines)");
+
+    workspace
+        .import_rows(|writer| {
+            let invoice =
+                writer.insert_rows("Invoices", &[row(&[("Number", Value::from("A"))])])?[0];
+            writer.insert_rows("Items", &[line(invoice)])
+        })
+        .expect_err("the child leaves its parent's formula unreadable");
+    assert_eq!(count_rows(&path, "Invoices"), 0);
+    assert_eq!(count_rows(&path, "Items"), 0);
+}
+
+#[test]
+fn a_caught_batch_error_still_rolls_back_the_import() {
+    let directory = tempfile::TempDir::new().expect("tempdir");
+    let (path, mut workspace) = rollup_workspace(&directory);
+    let audit_before = workspace.audit_entries(100, 0).expect("audit");
+    workspace.clear_history();
+
+    let error = workspace
+        .import_rows(|writer| {
+            writer.insert_rows("Invoices", &[row(&[("Number", Value::from("A"))])])?;
+            let missing = writer
+                .insert_rows("Missing", &[])
+                .expect_err("no such table");
+            assert_eq!(missing.code_str(), "SLAB_E_NOT_FOUND");
+            Ok::<_, StorageError>(())
+        })
+        .expect_err("a caught batch error cannot commit");
+    assert_eq!(error.code_str(), "SLAB_E_COMMAND");
+    assert_eq!(count_rows(&path, "Invoices"), 0);
+    assert_eq!(
+        workspace.audit_entries(100, 0).expect("audit"),
+        audit_before
+    );
+    assert!(!workspace.undo_state().can_undo);
+}
