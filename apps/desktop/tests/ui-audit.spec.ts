@@ -4036,6 +4036,29 @@ test.describe("refresh and save ordering", () => {
     expect(errors).toEqual([]);
   });
 
+  test("Enter still edits after an undo removes the focused grid's active record", async ({
+    page,
+  }) => {
+    const width = page.viewportSize()?.width ?? 0;
+    test.skip(width !== 1440, "active record pass runs once");
+    const errors = await boot(page);
+    const name = "Undo focus probe";
+    await createNamedRecord(page, name);
+    const grid = page.getByTestId("grid-scroll");
+    const row = page.getByTestId("grid-row").filter({ hasText: name });
+    await row.locator('[role="gridcell"]').first().click();
+    await expect(grid).toHaveAttribute("aria-activedescendant", /^grid-cell-\d+-0$/);
+    await expect(grid).toBeFocused();
+
+    await page.keyboard.press("Meta+z");
+    await expect(page.getByTestId("toast")).toContainText(/Undid change|Undone/);
+    await expect(row).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(grid.locator('[role="gridcell"] input')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test("a new filter shows no count until its own page lands", async ({ page }) => {
     const width = page.viewportSize()?.width ?? 0;
     test.skip(width !== 1440, "filtered total pass runs once");
