@@ -21,12 +21,14 @@ use crate::rollup;
 mod audit;
 mod export;
 mod records;
+mod row_write;
 mod schema;
 mod write;
 
 use audit::{ensure_audit_chain, ensure_audit_columns, set_meta, verify_audit_chain};
 pub(crate) use records::read_stored_record;
 use records::rebuild_fts_for_table;
+pub use row_write::RowWrite;
 
 const SYSTEM_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS _slab_meta (
@@ -202,7 +204,6 @@ pub struct Workspace {
     pub(crate) actor: String,
     pub(crate) undo: Vec<Command>,
     pub(crate) redo: Vec<Command>,
-    pub(crate) pending_import: Option<Vec<Command>>,
     pub(crate) id_seed: u64,
     pub(crate) policy: Arc<dyn PolicyHook>,
     pub(crate) name: String,
@@ -276,7 +277,6 @@ impl Workspace {
             actor: "local".into(),
             undo: Vec::new(),
             redo: Vec::new(),
-            pending_import: None,
             id_seed: 0,
             policy: Arc::new(slab_core::NoopPolicy),
             name: name.to_owned(),
@@ -354,7 +354,6 @@ impl Workspace {
             actor: "local".into(),
             undo: Vec::new(),
             redo: Vec::new(),
-            pending_import: None,
             id_seed: 0,
             policy: Arc::new(slab_core::NoopPolicy),
             name,
@@ -445,7 +444,6 @@ impl Workspace {
             actor: "local".into(),
             undo: Vec::new(),
             redo: Vec::new(),
-            pending_import: None,
             id_seed: 0,
             policy: Arc::new(slab_core::NoopPolicy),
             name,
@@ -471,7 +469,6 @@ impl Workspace {
             actor: "local".into(),
             undo: Vec::new(),
             redo: Vec::new(),
-            pending_import: None,
             id_seed: 0,
             policy: Arc::new(slab_core::NoopPolicy),
             name: name.to_owned(),
@@ -582,14 +579,9 @@ impl Workspace {
     /// Runs SQLite integrity and foreign key checks plus audit chain
     /// verification.
     pub fn integrity_check(&self) -> Result<IntegrityReport, StorageError> {
-        // Keep the audit scan and its head reads on one snapshot. If the
-        // writer already has an import open, reuse that transaction.
-        let snapshot = self
-            .conn
-            .is_autocommit()
-            .then(|| self.conn.unchecked_transaction())
-            .transpose()?;
-        let conn = snapshot.as_deref().unwrap_or(&self.conn);
+        // Keep the audit scan and its head reads on one snapshot.
+        let snapshot = self.conn.unchecked_transaction()?;
+        let conn: &Connection = &snapshot;
         let integrity: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
         let foreign_key_violations: i64 =
             conn.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
@@ -598,9 +590,7 @@ impl Workspace {
         let journal_mode: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
         let page_count: i64 = conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
         let (audit_chain, audit_entries, audit_tamper) = verify_audit_chain(conn)?;
-        if let Some(snapshot) = snapshot {
-            snapshot.commit()?;
-        }
+        snapshot.commit()?;
         Ok(IntegrityReport {
             integrity,
             foreign_key_violations: u64::try_from(foreign_key_violations).unwrap_or(0),

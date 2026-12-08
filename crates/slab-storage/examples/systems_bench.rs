@@ -455,19 +455,22 @@ fn snapshots(directory: &tempfile::TempDir) {
             columns: vec![text("Body")],
         })
         .expect("table");
-    workspace.begin_import().expect("begin");
-    for batch in 0..20 {
-        let rows: Vec<RowData> = (0..500)
-            .map(|index| {
-                row(&[(
-                    "Body",
-                    Value::from(format!("document body {} {}", batch, index)),
-                )])
-            })
-            .collect();
-        workspace.insert_import_rows("Docs", &rows).expect("import");
-    }
-    workspace.commit_import().expect("commit");
+    workspace
+        .import_rows(|writer| {
+            for batch in 0..20 {
+                let rows: Vec<RowData> = (0..500)
+                    .map(|index| {
+                        row(&[(
+                            "Body",
+                            Value::from(format!("document body {} {}", batch, index)),
+                        )])
+                    })
+                    .collect();
+                writer.insert_rows("Docs", &rows)?;
+            }
+            Ok::<_, slab_storage::StorageError>(())
+        })
+        .expect("import");
 
     let clone_path = directory.path().join("clone.slab");
     let clone = workspace.snapshot_to(&clone_path).expect("clone");

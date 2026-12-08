@@ -1,6 +1,6 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
-import { pageQueryFor, useStore } from "./store";
+import { exportQuery, useStore } from "./store";
 
 function isTextEditing(): boolean {
   const active = document.activeElement;
@@ -87,7 +87,7 @@ export async function runMenuAction(
         ],
       });
       if (typeof path !== "string") return;
-      const query = pageQueryFor(useStore.getState(), null, 500);
+      const query = exportQuery(useStore.getState());
       try {
         if (path.toLowerCase().endsWith(".json")) await api.exportJson(path, query);
         else if (path.toLowerCase().endsWith(".sql")) await api.exportSql(path);

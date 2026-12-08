@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:ui": "playwright test --config tests/playwright.config.ts"
+    "test:ui": "playwright test --config tests/playwright.config.ts",
+    "test:unit": "vitest run --dir src"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",
@@ -26,6 +27,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2"
   }
 }

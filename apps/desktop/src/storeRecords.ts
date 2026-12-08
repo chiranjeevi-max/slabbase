@@ -1,5 +1,6 @@
 import type { StoreApi } from "zustand";
 import { api, isCancelledError, SlabError } from "./api";
+import type { RowView } from "./rowView";
 import type { AppStore } from "./storeTypes";
 
 export function recordActions({
@@ -8,14 +9,14 @@ export function recordActions({
   notify,
   notifyError,
   inspectorRequest,
-  loadFirstPage,
+  rows,
 }: {
   set: StoreApi<AppStore>["setState"];
   get: StoreApi<AppStore>["getState"];
   notify: AppStore["notify"];
   notifyError: (error: unknown) => void;
   inspectorRequest: { token: number };
-  loadFirstPage: AppStore["loadFirstPage"];
+  rows: RowView;
 }): Pick<AppStore,
   | "openHistory"
   | "closeHistory"
@@ -99,7 +100,7 @@ export function recordActions({
         } else {
           set({ undoState });
         }
-        await get().loadFirstPage();
+        await rows.refresh();
         await get().refreshBundle();
         notify("success", "Revision restored");
         return true;
@@ -138,6 +139,7 @@ export function recordActions({
         selectedId: null,
         bundle: null,
         bundleTable: null,
+        creating: false,
         inspectorOpen: false,
         historyOpen: false,
         historyLoading: false,
@@ -173,19 +175,8 @@ export function recordActions({
       try {
         const record = await api.updateRow(table, id, { [column]: value });
         const undoState = await api.undoState();
-        // Check the *current* table after the round trip. A pre-await snapshot
-        // would still claim the old table and splice a foreign record into the
-        // new table's rows under a colliding id.
-        const current = get();
-        if (current.activeTable === table) {
-          set((latest) => ({
-            rows: latest.rows.map((row) => (row.id === id ? record : row)),
-            undoState,
-            saveTick: latest.saveTick + 1,
-          }));
-        } else {
-          set({ undoState, saveTick: current.saveTick + 1 });
-        }
+        rows.putRecord(table, record);
+        set((latest) => ({ undoState, saveTick: latest.saveTick + 1 }));
         await get().refreshBundle();
         const info = await api.workspaceInfo();
         if (info) set({ info });
@@ -214,7 +205,7 @@ export function recordActions({
             info: info ?? get().info,
             saveTick: get().saveTick + 1,
           });
-          await loadFirstPage();
+          await rows.refresh();
           notify("success", "Record created");
           return true;
         }
@@ -227,7 +218,7 @@ export function recordActions({
           info: info ?? get().info,
           saveTick: get().saveTick + 1,
         });
-        await loadFirstPage();
+        await rows.refresh();
         if (
           claim !== inspectorRequest.token ||
           get().activeTable !== table ||
@@ -260,7 +251,7 @@ export function recordActions({
           // The user selected another row, or opened a draft, while the delete
           // was in flight. Leave that selection alone.
           set({ undoState, info: info ?? current.info });
-          await loadFirstPage();
+          await rows.refresh();
           notify("success", "Record deleted");
           return;
         }
@@ -273,7 +264,7 @@ export function recordActions({
           info: info ?? current.info,
           inspectorOpen: false,
         });
-        await loadFirstPage();
+        await rows.refresh();
         notify("success", "Record deleted");
       } catch (error) {
         notifyError(error);
@@ -287,12 +278,7 @@ export function recordActions({
         const current = get();
         set({ undoState, saveTick: current.saveTick + 1 });
         await get().refreshBundle();
-        // Compare the live table, not a snapshot taken before the await.
-        if (get().activeTable === table) {
-          set((latest) => ({
-            rows: latest.rows.map((row) => (row.id === id ? record : row)),
-          }));
-        }
+        rows.putRecord(table, record);
         const info = await api.workspaceInfo();
         if (info) set({ info });
         return record;
@@ -309,7 +295,7 @@ export function recordActions({
         const [undoState, info] = await Promise.all([api.undoState(), api.workspaceInfo()]);
         set({ undoState, info: info ?? state.info, saveTick: state.saveTick + 1 });
         await get().refreshBundle();
-        if (state.activeTable === table) await get().loadFirstPage();
+        if (state.activeTable === table) await rows.refresh();
         return record;
       } catch (error) {
         notifyError(error);

@@ -20,6 +20,15 @@ mod predicates;
 
 use predicates::{append_cursor_predicate, append_filter};
 
+/// Replaces every value the policy hides from the caller.
+pub(crate) fn redact_record(policy: &dyn PolicyHook, table: &Table, record: &mut Record) {
+    for (name, value) in &mut record.values {
+        if let Some(replacement) = policy.redact(&table.name, name, value) {
+            *value = replacement;
+        }
+    }
+}
+
 pub(crate) fn check_table_policy(policy: &dyn PolicyHook, table: &str) -> Result<(), StorageError> {
     if policy.can_read_table(table) {
         Ok(())
@@ -365,11 +374,7 @@ impl Workspace {
     }
 
     pub(crate) fn redact_record(&self, table: &Table, record: &mut Record) {
-        for (name, value) in &mut record.values {
-            if let Some(replacement) = self.policy.redact(&table.name, name, value) {
-                *value = replacement;
-            }
-        }
+        redact_record(self.policy.as_ref(), table, record);
     }
 
     pub(crate) fn compute_record_with_dag(

@@ -16,7 +16,7 @@ use slab_core::{
     RelationDraft, RowData, RowId, Schema, SearchHit, Table, TableDraft, UndoState, Value,
 };
 use slab_import::{CsvAdapter, ImportAdapter, ImportError, ImportSink, JsonAdapter};
-use slab_storage::Workspace;
+use slab_storage::{RowWrite, StorageError, Workspace};
 use tauri::State;
 
 use crate::AppState;
@@ -530,24 +530,28 @@ pub async fn validate_import(
     .await
 }
 
-struct WorkspaceSink<'a> {
-    workspace: &'a mut Workspace,
+struct WorkspaceSink<'a, 'tx> {
+    rows: &'a mut RowWrite<'tx>,
 }
 
-impl ImportSink for WorkspaceSink<'_> {
+fn sink_error(error: &StorageError) -> ImportError {
+    ImportError::Sink(format!("{}: {error}", error.code_str()))
+}
+
+impl ImportSink for WorkspaceSink<'_, '_> {
     fn insert_row(&mut self, table: &str, values: &RowData) -> Result<RowId, ImportError> {
-        self.workspace
-            .insert_import_rows(table, std::slice::from_ref(values))
-            .map_err(|error| ImportError::Sink(format!("{}: {error}", error.code_str())))?
+        self.rows
+            .insert_rows(table, std::slice::from_ref(values))
+            .map_err(|error| sink_error(&error))?
             .into_iter()
             .next()
             .ok_or_else(|| ImportError::Sink("insert returned no row id".into()))
     }
 
     fn insert_batch(&mut self, table: &str, rows: &[RowData]) -> Result<Vec<RowId>, ImportError> {
-        self.workspace
-            .insert_import_rows(table, rows)
-            .map_err(|error| ImportError::Sink(format!("{}: {error}", error.code_str())))
+        self.rows
+            .insert_rows(table, rows)
+            .map_err(|error| sink_error(&error))
     }
 }
 
@@ -589,9 +593,8 @@ pub async fn apply_import(
         }
         let mut reader = open_file(&path)?;
         let mut adapter = adapter_for(&format)?;
-        workspace.begin_import()?;
-        let outcome = {
-            let mut sink = WorkspaceSink { workspace };
+        let summary = workspace.import_rows(|rows| {
+            let mut sink = WorkspaceSink { rows };
             slab_import::apply(
                 adapter.as_mut(),
                 &mut reader,
@@ -601,17 +604,8 @@ pub async fn apply_import(
                 &mut sink,
             )
             .map_err(ApiError::from)
-        };
-        match outcome {
-            Ok(summary) => {
-                workspace.commit_import()?;
-                Ok(ImportSummaryDto::from(summary))
-            }
-            Err(error) => {
-                let _ = workspace.rollback_import();
-                Err(error)
-            }
-        }
+        })?;
+        Ok(ImportSummaryDto::from(summary))
     })
     .await
 }

@@ -61,8 +61,10 @@ export interface AppStore {
   pageError: string | null;
   sort: SortSpec[];
   filters: Filter[];
-  filterColumn: string;
-  filterText: string;
+  /** Goes up on every Query change; the grid starts over when it does. */
+  queryGeneration: number;
+  /** The filter box's column pick, which only counts for its own table. */
+  filterChoice: { table: string; column: string } | null;
   indexHint: IndexHint | null;
 
   selectedId: number | null;
@@ -111,7 +113,7 @@ export interface AppStore {
   setFilterColumn: (column: string) => void;
   applyFilter: (text: string) => Promise<void>;
   clearFilter: () => Promise<void>;
-  loadFirstPage: () => Promise<void>;
+  refreshRows: () => Promise<void>;
   loadMore: () => Promise<void>;
 
   applyIndexHint: () => Promise<void>;
