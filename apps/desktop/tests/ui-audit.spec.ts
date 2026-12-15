@@ -954,6 +954,7 @@ test.describe("interaction polish", () => {
     }
 
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(page.locator(".app")).toHaveCSS("transition-property", /^(none|opacity)$/);
     await page.getByTestId("search-trigger").click();
     await expect(page.getByTestId("command-palette")).toBeVisible();
     const reduced = await page.evaluate(() => {
@@ -1061,10 +1062,6 @@ test.describe("interaction polish", () => {
     await page.evaluate(() => {
       document.documentElement.dataset["native"] = "true";
     });
-    // Reduced motion collapses every transition to 0.01ms, yet each computed
-    // value still changes only when its transition finishes on the next
-    // animation frame, and a loaded runner can delay that frame past any
-    // fixed sleep. Retry the whole snapshot until every token has settled.
     await expect(async () => {
       const nativeLight = await readGlass();
       const nativeLightPopover = await readPopover();

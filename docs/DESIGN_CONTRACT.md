@@ -82,7 +82,7 @@ Toolbar geometry:
 - Sheets enter in 160ms with `cubic-bezier(0.2, 0, 0, 1)`, moving from `opacity: 0; translateY(-6px) scale(0.985)` to identity. Dismissal completes within 110ms.
 - `⌘K` and popovers enter in 120ms. Dismissal completes within 110ms.
 - Animate `transform` and `opacity` only.
-- Under `prefers-reduced-motion: reduce`, transitions collapse to 40ms or less and animate opacity only.
+- Under `prefers-reduced-motion: reduce`, transitions last at most 40ms and animate opacity only. App zoom and the corresponding layout change take effect in the same frame.
 
 ### Text entry
 
