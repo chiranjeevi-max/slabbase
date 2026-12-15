@@ -82,7 +82,7 @@ Toolbar geometry:
 - Sheets enter in 160ms with `cubic-bezier(0.2, 0, 0, 1)`, moving from `opacity: 0; translateY(-6px) scale(0.985)` to identity. Dismissal completes within 110ms.
 - `⌘K` and popovers enter in 120ms. Dismissal completes within 110ms.
 - Animate `transform` and `opacity` only.
-- Under `prefers-reduced-motion: reduce`, transitions collapse to 40ms or less and animate opacity only.
+- Under `prefers-reduced-motion: reduce`, transitions last at most 40ms and animate opacity only. App zoom and the corresponding layout change take effect in the same frame.
 
 ### Text entry
 
@@ -117,16 +117,19 @@ Toolbar geometry:
 
 - The inspector shows only the record that is currently selected. A read that resolves after a table switch or a newer selection is discarded, and a pending row selection is cancelled by a table switch.
 - Double-clicking another row while the inspector is open loads that row into the inspector.
-- A New Record draft owns the inspector until it is saved or cancelled. Grid clicks and double-clicks do not change the selection while a draft is open.
+- A New Record draft owns the inspector until it is saved or cancelled. Grid focus, a delayed single click, and double-click editing must leave the draft values and record selection intact.
 - Unsaved Form Studio edits survive a schema refresh, including one caused by the user's own save.
-- A first save attaches the assigned layout ID to the local draft and keeps edits made while the save was pending. Selecting another form keeps that form active when an earlier save completes.
+- A first save attaches the assigned layout ID to the draft and keeps edits made while the save was pending. Reopening Form before it finishes still shows `Saving…` and prevents a second submission. Selecting another form keeps that form active when an earlier save completes.
+- Returning to a saved layout while its write is in progress still shows `Saving…`, even after starting and discarding a new form. Other forms remain editable and saveable. Workspace Undo and Redo are unavailable until all form writes settle.
+- A failed save leaves the same edits available for discard. A confirmation applies only to the version of the draft shown when the prompt opened, in the same workspace, table, and layout.
 - A save or rename that completes after a table switch preserves the newer table view and record selection.
 - A first form save that completes after the user leaves Form view still moves the draft to the saved layout, and Form view reopens on that layout unless the user picked another form; the form never saves twice. A discard confirmed while the save is in flight keeps the saved form's later edits where they are.
 - Undo or redo closes the inspector when it removes the selected record. A schema change that moves to another table ends an open New Record draft.
 - Sort and filter state never names a column the active table no longer has: a schema change drops it, and a move to another table clears it. The filter column defaults to the first column that can be filtered.
 - A filtered grid reports the match count from storage on every page; table metadata counts only an unfiltered view. Until a new filter's first page lands, the status bar reads `Filtering…` instead of a count, and a filter whose page failed shows no count.
 - Choosing the active table, a palette record hit, or `⌘N` from Form or Schema view returns to Table view.
-- Opening or closing a workspace dismisses the previous workspace's overlays and integrity result. Only a workspace that opened is remembered as recent.
+- Opening or closing a workspace dismisses the previous workspace's overlays and integrity result. Open, Create, and Load Sample report success only after loading the schema and undo state. A metadata failure leaves the launcher showing the error without adding a recent path. Page errors stay in the grid with Retry.
+- Workspace switches run in request order. Only the latest request may show a workspace, update the recent path, or report the outcome. Closing a workspace also supersedes pending loads.
 - The audit log reloads after undo or redo and loads older entries on request; the status bar shows `100+` while older entries remain. A reload never reopens a drawer the user closed or replaces a newer reload's page, and older pages skip entries that newer changes pushed down. The drawer footer reads `Every change is recorded here.`
 - Once a newer read starts for the same record, an older read cannot clear that record's inspector.
 - Snap previews use the same grid position and size as the final drop. The inspector and canvas share the layout's row and height limits.
@@ -272,19 +275,20 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 | WCAG 2.2 AA | `axe WCAG 2.2 AA scan finds no serious violations` |
 | Stale inspector reads | `a stale inspector read cannot replace a newer table selection`, `a delayed row select is cancelled by a table switch`, `a delayed undo read cannot close a record restored by redo` |
 | Inspector follows double-click | `double-clicking another row refreshes an open inspector` |
-| Draft isolation | `a grid double-click does not steal an open draft` |
+| Draft isolation | `a delayed grid click preserves a typed New Record draft`, `a grid double-click does not steal an open draft` |
 | Form Studio edit retention | `unsaved item edits survive a schema refresh` |
 | Form Studio palette | `form palette items support keyboard activation and pointer dragging` |
 | Form Studio canvas | `canvas items support keyboard selection and visible focus`, `the snap preview matches palette drops and canvas moves at the right edge`, `the form inspector accepts vertical grid values above 40` |
 | Form Studio portals | `changing the portal relation uses columns from the new child table` |
-| Form Studio save ownership | `the first form save keeps later Clients edits`, `the first form save keeps later Line Items edits`, `a delayed form save keeps the newer form selection on the same table` |
+| Form Studio save ownership | `the first form save keeps later Clients edits`, `the first form save keeps later Line Items edits`, `a delayed form save keeps the newer form selection on the same table`, `returning to Form before the first save finishes keeps one layout` |
 | Table switches during edits | `a delayed form save keeps the newer table view`, `a delayed table rename keeps the newer table and record selection` |
 | Compact window chrome | `compact windows keep chrome contained and actions reachable @compact` |
 | Compact Form/Schema guard | `compact windows keep chrome contained and actions reachable @compact` |
 | Grid semantics | `the grid exposes row, column, sort, and active-cell semantics` |
 | Failed save recovery | `a failed field save keeps the failure visible and retries` |
 | Horizontal overflow cue | `horizontal overflow shows a fade until the end` |
-| Form dirty guard | `form studio warns before discarding a dirty draft` |
+| Form dirty guard | `form studio warns before discarding a dirty draft`, `discard after a failed save opens the saved layout`, `discard after a failed save opens the new form`, `a discard prompt cannot replace later form edits` |
+| Pending form writes and history | `returning to a saved layout keeps its write pending after discard` |
 | Compact WCAG scan | `axe WCAG 2.2 AA scan passes in a compact window @compact` |
 | Live filter and filtered counts | `filtering applies while typing and reports matches` |
 | Filter IME safety | `filter waits for IME composition to finish` |
@@ -297,7 +301,7 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 | Schema changes keep the query valid | `dropping the sorted and filtered column keeps the grid readable`, `the filter column skips a leading computed column` |
 | Table view routing | `choosing the active table from Schema view returns to its grid`, `a palette record hit in the active table opens it from Schema view`, `New Record from Schema view opens the draft beside the grid` |
 | Layered Escape and palette IME | `Escape in the palette leaves the audit drawer open`, `IME composition Enter does not run a palette command` |
-| Workspace-scoped state | `a schema error clears when another table is chosen`, `a record draft ends when an undo removes its table`, `closing the workspace dismisses its overlays and integrity result`, `only a workspace that opened becomes the recent one` |
+| Workspace-scoped state | `a schema error clears when another table is chosen`, `a record draft ends when an undo removes its table`, `closing the workspace dismisses its overlays and integrity result`, `only a workspace that opened becomes the recent one`, `a schema read failure keeps the launcher error instead of reporting success` |
 | Form draft persistence | `an unsaved form survives leaving Form view`, `an unsaved form survives the compact-window notice`, `a saved form clears its draft`, `choosing the saved layout over a new form asks, then restores it` |
 | Audit log freshness and paging | `undo inside the audit log reloads its entries`, `older audit entries load on request` |
 | Menu, tab, and palette keyboard models | `Escape returns focus to the export button`, `the workspace menu takes focus and supports arrow keys`, `the export menu moves focus with arrow keys`, `the view switcher is one tab stop with arrow-key selection`, `the palette is a combobox that announces its active option` |

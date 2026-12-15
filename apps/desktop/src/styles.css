@@ -5186,7 +5186,7 @@ textarea,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: opacity 0.01ms !important;
     scroll-behavior: auto !important;
   }
 
@@ -5201,10 +5201,6 @@ textarea,
   .studio-inspector {
     animation: fade-in var(--motion-reduced) linear !important;
     transform: none !important;
-  }
-
-  .sidebar.overlay {
-    transition-duration: 0.01ms !important;
   }
 }
 

@@ -28,7 +28,6 @@ export function schemaActions({
   | "dropColumn"
   | "dropRelation"
   | "toggleIndex"
-  | "saveLayout"
   | "refreshAfterImport"
 > {
   // Resolves true when the schema forced a Query change, which already
@@ -48,7 +47,6 @@ export function schemaActions({
     const selectedLayoutId = schema.layouts.find(
       (layout) => layout.id === before.activeLayoutId && layout.table === activeTable,
     )?.id;
-    // Let Form Studio attach the first saved ID without replacing its active draft.
     const editingWithoutLayout = before.view === "form" && before.activeTable === activeTable
       && before.activeLayoutId === null;
     set({
@@ -65,30 +63,23 @@ export function schemaActions({
     await get().refreshBundle();
   };
 
-  return {
-    undo: async () => {
-      try {
-        const undoState = await api.undo();
-        set((current) => ({ undoState, historyTick: current.historyTick + 1 }));
-        await refreshWorkspaceData();
-        if (get().auditOpen) await get().openAudit();
-        notify("info", undoState.redo_label ? `Undid change` : "Undone");
-      } catch (error) {
-        notifyError(error);
-      }
-    },
+  const applyHistory = async (action: "undo" | "redo") => {
+    if (get().pendingFormSaves.length) return;
+    try {
+      const undoState = await api[action]();
+      set((current) => ({ undoState, historyTick: current.historyTick + 1 }));
+      await refreshWorkspaceData();
+      if (get().auditOpen) await get().openAudit();
+      const undone = undoState.redo_label ? "Undid change" : "Undone";
+      notify("info", action === "undo" ? undone : "Redone");
+    } catch (error) {
+      notifyError(error);
+    }
+  };
 
-    redo: async () => {
-      try {
-        const undoState = await api.redo();
-        set((current) => ({ undoState, historyTick: current.historyTick + 1 }));
-        await refreshWorkspaceData();
-        if (get().auditOpen) await get().openAudit();
-        notify("info", "Redone");
-      } catch (error) {
-        notifyError(error);
-      }
-    },
+  return {
+    undo: () => applyHistory("undo"),
+    redo: () => applyHistory("redo"),
 
     createTable: async (draft) => {
       try {
@@ -194,18 +185,6 @@ export function schemaActions({
         const indexes = await api.toggleIndex(table, column, enabled);
         notify("success", enabled ? `Index enabled on ${column}` : `Index removed from ${column}`);
         return indexes;
-      } catch (error) {
-        notifyError(error);
-        return null;
-      }
-    },
-
-    saveLayout: async (layout) => {
-      try {
-        const saved = await api.saveLayout(layout);
-        await refreshMeta();
-        notify("success", `Form ${saved.name} saved`);
-        return saved;
       } catch (error) {
         notifyError(error);
         return null;

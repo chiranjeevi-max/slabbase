@@ -1,6 +1,7 @@
-import { firstEditableColumn, layoutFor, workspaceActions } from "./storeWorkspace";
+import { EMPTY_WORKSPACE, firstEditableColumn, layoutFor, workspaceActions } from "./storeWorkspace";
 import { schemaActions } from "./storeSchema";
 import { recordActions } from "./storeRecords";
+import { formActions } from "./storeForms";
 import { create } from "zustand";
 import { api, SlabError } from "./api";
 import { createRowView, EMPTY_ROW_VIEW, pageQuery } from "./rowView";
@@ -18,14 +19,6 @@ import type { AppStore, Tone, Toast } from "./storeTypes";
 
 export type { AppStore, FormStatus, Tone, Toast } from "./storeTypes";
 export { appliedFilterText, rowTotal } from "./rowView";
-
-const EMPTY_UNDO: UndoState = {
-  can_undo: false,
-  can_redo: false,
-  undo_label: null,
-  redo_label: null,
-  depth: 0,
-};
 
 const inspectorRequest = { token: 0 };
 let toastCounter = 0;
@@ -83,48 +76,30 @@ export const useStore = create<AppStore>((set, get) => {
 
   return {
     ...recordActions({ set, get, notify, notifyError, inspectorRequest, rows }),
+    ...formActions({ set, get, notify, notifyError }),
     ...schemaActions({ set, get, notify, notifyError, rows }),
     ...workspaceActions({ set, get, notify, notifyError, rows }),
-    info: null,
-    schema: null,
+    ...EMPTY_WORKSPACE,
+    ...EMPTY_ROW_VIEW,
+    workspaceGeneration: 0,
     booting: true,
     busy: false,
     appearance: initialAppearance,
     resolvedTheme: resolveTheme(initialAppearance.theme),
     appearanceOpen: false,
-    formStatus: null,
-    formDrafts: {},
     toast: null,
 
-    ...EMPTY_ROW_VIEW,
-    activeLayoutId: null,
-    view: "table",
     inspectorOpen: false,
-    filterChoice: null,
-
     selectedId: null,
     bundle: null,
     bundleTable: null,
     creating: false,
-    undoState: EMPTY_UNDO,
     historyOpen: false,
     recordHistory: [],
     historyLoading: false,
 
-    paletteOpen: false,
-    schemaOpen: false,
-    schemaTab: "table",
-    schemaTargetTable: null,
-    importOpen: false,
-    printOpen: false,
-    auditOpen: false,
-    audit: [],
-    auditHasMore: false,
     saveTick: 0,
     historyTick: 0,
-    integrity: "ok",
-    integrityReport: null,
-    integrityCheckedAt: null,
 
     notify,
     clearToast: () => set({ toast: null }),
@@ -228,6 +203,13 @@ export const useStore = create<AppStore>((set, get) => {
     setPrintOpen: (open) => set({ printOpen: open }),
   };
 });
+
+// History can only act on layouts once their committed IDs are in the picker.
+export function useUndoState(): UndoState {
+  const undo = useStore((state) => state.undoState);
+  const saving = useStore((state) => state.pendingFormSaves.length > 0);
+  return saving ? { ...undo, can_undo: false, can_redo: false } : undo;
+}
 
 if (typeof window !== "undefined") {
   const media = window.matchMedia("(prefers-color-scheme: dark)");

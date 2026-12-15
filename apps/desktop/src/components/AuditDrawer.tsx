@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { useFocusTrap } from "../focus";
 import { usePresence } from "../presence";
-import { useStore } from "../store";
+import { useStore, useUndoState } from "../store";
 import { formatTimestamp } from "../types";
 import { Icon } from "./Icons";
 
@@ -10,7 +10,7 @@ export function AuditDrawer() {
   const audit = useStore((state) => state.audit);
   const hasMore = useStore((state) => state.auditHasMore);
   const loadOlder = useStore((state) => state.loadOlderAudit);
-  const undoState = useStore((state) => state.undoState);
+  const undoState = useUndoState();
   const close = useStore((state) => state.closeAudit);
   const drawerRef = useRef<HTMLElement>(null);
   const presence = usePresence(open, 110);

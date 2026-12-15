@@ -3,7 +3,7 @@ import type { SearchHit } from "../bindings";
 import { api, isCancelledError } from "../api";
 import { useFocusTrap } from "../focus";
 import { usePresence } from "../presence";
-import { errorText, useStore } from "../store";
+import { errorText, useStore, useUndoState } from "../store";
 import { Icon } from "./Icons";
 
 interface Command {
@@ -62,7 +62,7 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
 
   const schema = useStore((state) => state.schema);
   const activeTable = useStore((state) => state.activeTable);
-  const undoState = useStore((state) => state.undoState);
+  const undoState = useUndoState();
   const commands = useMemo(
     () => paletteCommands(schema, activeTable, undoState, showTableNavigation),
     [schema, activeTable, undoState, showTableNavigation],

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Layout, LayoutItem, Table } from "../bindings";
 import { useStore } from "../store";
+import { activeFormDraft, isSavingLayout } from "../storeForms";
+import { layoutFor } from "../storeWorkspace";
 import { confirmDestructive } from "../native";
 import { newItemId } from "../types";
 import { Icon } from "./Icons";
@@ -116,7 +118,7 @@ function StudioEditor({
           <button
             type="button"
             className="button primary compact"
-            onClick={() => void save()}
+            onClick={save}
             disabled={saving}
           >
             {saving ? "Saving…" : "Save Form"}
@@ -174,31 +176,6 @@ function StudioEditor({
       </div>
     </div>
   );
-
-}
-
-// Bumped when New Form or a confirmed discard replaces a key's draft, so a save
-// that finishes later never hands its id to an unrelated draft.
-const draftEpochs = new Map<string, number>();
-
-// Drafts outlive the editor. When a save lands, the draft it came from takes
-// the saved id, even if the user has left Form view, so the next save
-// updates that layout instead of creating another. Returns the moved draft
-// when the user kept editing during the save.
-function settleDraft(draftKey: string, snapshot: Layout, saved: Layout): Layout | undefined {
-  let moved: Layout | undefined;
-  useStore.setState((state) => {
-    const draft = state.formDrafts[draftKey];
-    if (!draft) return {};
-    const formDrafts = { ...state.formDrafts };
-    delete formDrafts[draftKey];
-    if (draft !== snapshot) {
-      moved = { ...draft, id: saved.id, updated_at: saved.updated_at };
-      formDrafts[`${saved.table}|${saved.id}`] = moved;
-    }
-    return { formDrafts };
-  });
-  return moved;
 }
 
 function useStudioState() {
@@ -208,184 +185,67 @@ function useStudioState() {
   const inspectorOpen = useStore((state) => state.inspectorOpen);
   const saveLayout = useStore((state) => state.saveLayout);
   const setFormStatus = useStore((state) => state.setFormStatus);
-  const [layout, setCurrentLayout] = useState<Layout | null>(null);
+  const draft = useStore(activeFormDraft);
+  const update = useStore((state) => state.setFormDraft);
+  const layout = draft?.layout
+    ?? schema?.layouts.find((item) => item.id === activeLayoutId && item.table === activeTable)
+    ?? layoutFor(schema, activeTable);
+  const dirty = Boolean(draft);
+  const saving = useStore((state) => layout !== null && isSavingLayout(state, layout));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snap, setSnap] = useState<GridRect | null>(null);
   const [dragItem, setCurrentDragItem] = useState<StudioItemSource | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(false);
   const [guide, setGuide] = useState<GridRect | null>(null);
-  const layoutRef = useRef<Layout | null>(null);
-  const loadedLayout = useRef<{ key: string; updatedAt: number } | null>(null);
-  const dirtyRef = useRef(false);
-  const pendingSave = useRef<Layout | null>(null);
-  const setLayout = useCallback((next: Layout | null) => {
-    layoutRef.current = next;
-    setCurrentLayout(next);
-  }, []);
 
   const table = schema?.tables.find((candidate) => candidate.name === activeTable);
   const relations = useMemo(
     () => schema?.relations.filter((relation) => relation.parent_table === activeTable) ?? [],
     [schema, activeTable],
   );
-  const [portalRelation, setPortalRelation] = useState<string>("");
-  const key = `${activeTable ?? ""}|${activeLayoutId ?? ""}`;
+  const [portalRelation, setPortalRelation] = useState(relations[0]?.name ?? "");
 
   const setDragItem = (item: StudioItemSource | null) => {
     setCurrentDragItem(item);
     setSnap(null);
   };
 
-  // The draft also lives in the store so leaving Form view, switching tables,
-  // or dropping below the compact width does not lose it with this component.
-  const storeDraft = (draftKey: string, draft: Layout | null) => {
-    useStore.setState((state) => {
-      const formDrafts = { ...state.formDrafts };
-      if (draft) formDrafts[draftKey] = draft;
-      else delete formDrafts[draftKey];
-      return { formDrafts };
-    });
-  };
-
-  const update = (next: Layout) => {
-    dirtyRef.current = true;
-    setDirty(true);
-    setLayout(next);
-    storeDraft(key, next);
-  };
-
-  const loadSaved = (existing: Layout | null, updatedAt: number) => {
-    setLayout(existing);
+  const replaceDraft = async (next: Layout | null) => {
+    if (draft) {
+      const message = next
+        ? "Discard the unsaved form changes and start a new form?"
+        : "Discard the unsaved form and return to the saved one?";
+      if (!(await confirmDestructive(message, "Discard Changes", "Discard"))) return;
+      // Only the same draft and edits in the active workspace slot were confirmed.
+      const active = activeFormDraft(useStore.getState());
+      if (active?.token !== draft.token || active.layout !== draft.layout) return;
+    }
     setSelectedId(null);
-    setCurrentDragItem(null);
-    setSnap(null);
-    setGuide(null);
-    setPortalRelation(relations[0]?.name ?? "");
-    loadedLayout.current = { key, updatedAt };
-    dirtyRef.current = false;
-    setDirty(false);
-    pendingSave.current = null;
+    update(next, "replace");
   };
 
   const chooseLayout = (id: string) => {
-    // A new form for a table that already has one keeps the saved layout's
-    // id as the active one, so picking it changes nothing in the store.
-    // Treat that pick as "go back to the saved form" and discard the draft.
-    if (id !== activeLayoutId || layoutRef.current?.id !== "") {
-      useStore.getState().selectLayout(id);
+    // A new draft occupies the saved layout's slot until its first save.
+    if (id === activeLayoutId && layout?.id === "") {
+      void replaceDraft(null);
       return;
     }
-    void confirmDestructive(
-      "Discard the unsaved form and return to the saved one?",
-      "Discard Changes",
-      "Discard",
-    ).then((ok) => {
-      if (!ok) return;
-      draftEpochs.set(key, (draftEpochs.get(key) ?? 0) + 1);
-      storeDraft(key, null);
-      const existing = schema?.layouts.find((candidate) => candidate.id === id) ?? null;
-      loadSaved(existing, existing?.updated_at ?? -1);
-    });
+    setSelectedId(null);
+    useStore.getState().selectLayout(id);
   };
 
   const startForm = () => {
-    if (!table) return;
-    const begin = () => {
-      pendingSave.current = null;
-      draftEpochs.set(key, (draftEpochs.get(key) ?? 0) + 1);
-      setSelectedId(null);
-      update(defaultLayout(table));
-    };
-    if (!dirty) {
-      begin();
-      return;
-    }
-    void confirmDestructive(
-      "Discard the unsaved form changes and start a new form?",
-      "Discard Changes",
-      "Discard",
-    ).then((ok) => {
-      if (ok) begin();
-    });
+    if (table) void replaceDraft(defaultLayout(table));
   };
 
-  const save = async () => {
-    const snapshot = layoutRef.current;
-    if (!snapshot) return;
-    const draftKey = key;
-    const epoch = draftEpochs.get(draftKey) ?? 0;
-    pendingSave.current = snapshot;
-    // Keep the live draft mounted through the metadata refresh inside saveLayout.
-    dirtyRef.current = true;
-    setSaving(true);
-    const saved = await saveLayout(snapshot);
-    setSaving(false);
-    const moved =
-      saved && (draftEpochs.get(draftKey) ?? 0) === epoch
-        ? settleDraft(draftKey, snapshot, saved)
-        : undefined;
-    const current = useStore.getState();
-    if (pendingSave.current !== snapshot || current.view !== "form"
-      || current.activeTable !== activeTable || current.activeLayoutId !== activeLayoutId) {
-      // The editor is gone, but the user picked no other form: the saved one
-      // is what Form view should open next.
-      if (saved && current.view !== "form" && current.activeTable === activeTable
-        && current.activeLayoutId === activeLayoutId
-        && (draftEpochs.get(draftKey) ?? 0) === epoch) {
-        useStore.setState({ activeLayoutId: saved.id });
-      }
-      return;
-    }
-    pendingSave.current = null;
-    const draft = layoutRef.current;
-    if (!saved || !draft) return;
-
-    const editedSinceSave = draft !== snapshot;
-    const savedKey = `${saved.table}|${saved.id}`;
-    const next = editedSinceSave
-      ? (moved ?? { ...draft, id: saved.id, updated_at: saved.updated_at })
-      : saved;
-    dirtyRef.current = editedSinceSave;
-    setDirty(editedSinceSave);
-    loadedLayout.current = { key: savedKey, updatedAt: saved.updated_at };
-    setLayout(next);
-    if (current.activeLayoutId !== saved.id) useStore.setState({ activeLayoutId: saved.id });
+  const save = () => {
+    if (layout) void saveLayout(layout);
   };
 
   useEffect(() => {
-    const existing =
-      schema?.layouts.find(
-        (candidate) => candidate.id === activeLayoutId && candidate.table === activeTable,
-      ) ?? schema?.layouts.find((candidate) => candidate.table === activeTable);
-    const updatedAt = existing?.updated_at ?? -1;
-    const loaded = loadedLayout.current;
-    if (
-      loaded &&
-      loaded.key === key &&
-      layoutRef.current !== null &&
-      (dirtyRef.current || loaded.updatedAt === updatedAt)
-    ) {
-      // Keep local form edits and selection when a schema refresh leaves this
-      // layout unchanged. Only the portal picker needs the current relations.
-      const names = relations.map((relation) => relation.name);
-      setPortalRelation((current) =>
-        names.includes(current) ? current : (names[0] ?? ""),
-      );
-      return;
-    }
-    loadSaved(existing ?? null, updatedAt);
-    const draft = useStore.getState().formDrafts[key];
-    if (draft) {
-      setLayout(draft);
-      dirtyRef.current = true;
-      setDirty(true);
-    }
-  }, [schema, activeTable, activeLayoutId, key, relations, setLayout]);
-
-  useEffect(() => () => {
-    pendingSave.current = null;
-  }, []);
+    setPortalRelation((current) =>
+      relations.some((relation) => relation.name === current) ? current : (relations[0]?.name ?? ""),
+    );
+  }, [relations]);
 
   useEffect(() => {
     if (!layout) {

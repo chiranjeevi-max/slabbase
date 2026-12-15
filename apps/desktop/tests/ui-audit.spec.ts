@@ -954,6 +954,7 @@ test.describe("interaction polish", () => {
     }
 
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(page.locator(".app")).toHaveCSS("transition-property", /^(none|opacity)$/);
     await page.getByTestId("search-trigger").click();
     await expect(page.getByTestId("command-palette")).toBeVisible();
     const reduced = await page.evaluate(() => {
@@ -1061,10 +1062,6 @@ test.describe("interaction polish", () => {
     await page.evaluate(() => {
       document.documentElement.dataset["native"] = "true";
     });
-    // Reduced motion collapses every transition to 0.01ms, yet each computed
-    // value still changes only when its transition finishes on the next
-    // animation frame, and a loaded runner can delay that frame past any
-    // fixed sleep. Retry the whole snapshot until every token has settled.
     await expect(async () => {
       const nativeLight = await readGlass();
       const nativeLightPopover = await readPopover();
@@ -2067,21 +2064,31 @@ test.describe("async races", () => {
 
   test("a delayed row select is cancelled by a table switch", async ({ page }) => {
     const errors = await boot(page);
+    const time = new Date("2026-01-01T00:00:00Z");
+    await page.clock.install({ time });
+    await page.clock.pauseAt(new Date(time.getTime() + 60_000));
+    const row = page.locator('[data-testid="grid-row"][data-record-id="1"]');
+    const inspector = page.getByTestId("inspector");
+    await row.dispatchEvent("mousedown", { button: 0 });
+    await row.dispatchEvent("click");
+    await expect(row).toHaveAttribute("aria-selected", "true");
+    await expect(inspector).toHaveCount(0);
 
-    // Select a Clients row and switch tables in one task, well inside the
-    // 180 ms inspector delay. The pending select must not open an unrelated
-    // Invoices row with the same id.
-    await page.evaluate(() => {
-      document
-        .querySelector<HTMLElement>('[data-testid="grid-row"]')
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      document
-        .querySelector<HTMLElement>('[data-testid="sidebar"] [data-table="Invoices"]')
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
+    // Highlight the same ID without scheduling another click. The selectedId
+    // guard would let the Clients timer inspect this invoice if it survived.
+    await page.getByTestId("sidebar").locator('[data-table="Invoices"]').dispatchEvent("click");
+    await expect(page.getByRole("grid", { name: "Invoices records" })).toBeVisible();
+    await row.dispatchEvent("mousedown", { button: 0 });
+    await expect(row).toHaveAttribute("aria-selected", "true");
+    await page.clock.runFor(250);
+    await expect(inspector).toHaveCount(0);
 
-    await page.waitForTimeout(650);
-    await expect(page.getByTestId("inspector")).toHaveCount(0);
+    // Without a switch the same press and click must open the inspector.
+    await row.dispatchEvent("mousedown", { button: 0 });
+    await row.dispatchEvent("click");
+    await expect(inspector).toHaveCount(0);
+    await page.clock.runFor(250);
+    await expect(inspector).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -2507,6 +2514,27 @@ test.describe("inspector state", () => {
 });
 
 test.describe("draft isolation", () => {
+  test("a delayed grid click preserves a typed New Record draft", async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "draft isolation runs once");
+    const errors = await boot(page);
+    await page.clock.install();
+    await page.getByTestId("sub-toolbar").getByRole("button", { name: "+ New Record" }).click();
+    const inspector = page.getByTestId("inspector");
+    const name = inspector.getByRole("textbox", { name: "Name", exact: true });
+    await name.fill("Unsaved client");
+    const row = page.getByTestId("grid-row").nth(1);
+    await row.locator('[data-column="Name"]').click();
+    await page.clock.fastForward(250);
+
+    await expect(inspector.getByRole("heading", { name: "New Record" })).toBeVisible();
+    await expect(name).toHaveValue("Unsaved client");
+    await expect(page.locator(".grid-row.selected")).toHaveCount(0);
+    await inspector.getByRole("button", { name: "Cancel" }).first().click();
+    await row.click();
+    await expect(row).toHaveAttribute("aria-selected", "true");
+    expect(errors).toEqual([]);
+  });
+
   test("a grid double-click does not steal an open draft", async ({ page }) => {
     const width = page.viewportSize()?.width ?? 0;
     test.skip(width !== 1440, "draft isolation runs once at the laptop size");
@@ -3356,6 +3384,27 @@ test.describe("audit log paging", () => {
 });
 
 test.describe("recent workspace", () => {
+  test("a schema read failure keeps the launcher error instead of reporting success", async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "workspace failure pass runs once");
+    const errors = await boot(page);
+    const result = await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const { api } = await import("/src/api.ts");
+      const getSchema = api.getSchema;
+      api.getSchema = async () => { throw new Error("Schema read failed"); };
+      try {
+        const opened = await useStore.getState().openWorkspace("Unreadable.slab");
+        return { opened, recent: localStorage.getItem("slabbase.recent") };
+      } finally {
+        api.getSchema = getSchema;
+      }
+    });
+    expect(result).toEqual({ opened: false, recent: null });
+    await expect(page.getByRole("button", { name: "Open Workspace", exact: true })).toBeVisible();
+    await expect(page.getByTestId("toast")).toContainText("Schema read failed");
+    expect(errors).toEqual([]);
+  });
+
   test("only a workspace that opened becomes the recent one", async ({ page }) => {
     const width = page.viewportSize()?.width ?? 0;
     test.skip(width !== 1440, "recent path pass runs once");
@@ -3501,6 +3550,124 @@ async function settle(page: Page): Promise<void> {
 }
 
 test.describe("record and form saves", () => {
+  for (const target of ["saved layout", "new form"]) {
+    test(`discard after a failed save opens the ${target}`, async ({ page }) => {
+      test.skip(page.viewportSize()?.width !== 1440, "form confirmation runs once");
+      const errors = await boot(page);
+      await page.getByRole("tab", { name: "Form" }).click();
+      const name = page.getByRole("textbox", { name: "Form name" });
+      const picker = page.getByRole("combobox", { name: "Form layout" });
+      const savedId = await picker.inputValue();
+      const savedName = await name.inputValue();
+      const newForm = page.getByRole("button", { name: "New Form", exact: true });
+      await newForm.click();
+      const defaultName = await name.inputValue();
+      await name.fill("Discard this draft");
+      const save = await pauseFixtureCall(page, "saveLayout", "SLAB_E_IO");
+      await page.getByRole("button", { name: "Save Form" }).click();
+      await save.started();
+
+      // A native sheet lets the save finish while the user is deciding.
+      await page.evaluate(() => {
+        window.__TAURI_INTERNALS__ = {
+          invoke: async () => {
+            window.__slabTestReleaseFixtureCall?.();
+            return "Discard";
+          },
+        };
+      });
+      if (target === "saved layout") await picker.selectOption(savedId);
+      else await newForm.click();
+      await expect(page.getByTestId("toast")).toContainText("SLAB_E_IO");
+      await expect(name).toHaveValue(target === "saved layout" ? savedName : defaultName);
+      await expect(picker).toHaveValue(target === "saved layout" ? savedId : "");
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test("a discard prompt cannot replace later form edits", async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "form confirmation runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    await name.fill("Original draft");
+    const confirm = await page.evaluateHandle(() => {
+      let confirm!: () => void;
+      window.__TAURI_INTERNALS__ = {
+        invoke: () => new Promise((resolve) => { confirm = () => resolve("Discard"); }),
+      };
+      return () => confirm();
+    });
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await name.fill("Later edits");
+    await confirm.evaluate((accept) => accept());
+    await expect(name).toHaveValue("Later edits");
+    await expect(page.locator(".studio-dirty")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("returning to a saved layout keeps its write pending after discard", async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "saved layout pass runs once");
+    const errors = await boot(page);
+    await page.getByRole("tab", { name: "Form" }).click();
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const name = page.getByRole("textbox", { name: "Form name" });
+    const save = page.getByRole("button", { name: "Save Form", exact: true });
+    const undo = page.getByTestId("toolbar").locator('button[title$="(⌘Z)"]');
+    const savedId = await picker.inputValue();
+    await name.fill("Before");
+    await save.click();
+    await expect(undo).toBeEnabled();
+    await name.fill("After");
+    const call = await pauseFixtureCall(page, "saveLayout");
+    await save.click();
+    await call.started();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await expect(save).toBeEnabled();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await picker.selectOption(savedId);
+    await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    await expect(undo).toBeDisabled();
+    await call.release();
+    await expect(name).toHaveValue("After");
+    await undo.click();
+    await expect(name).toHaveValue("Before");
+    expect(errors).toEqual([]);
+  });
+
+  test("returning to Form before the first save finishes keeps one layout", async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "form save pass runs once");
+    const errors = await boot(page);
+    const form = page.getByRole("tab", { name: "Form" });
+    await form.click();
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const count = await picker.locator("option").count();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    const save = page.getByRole("button", { name: "Save Form", exact: true });
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await name.fill("First save");
+    const call = await pauseFixtureCall(page, "saveLayout");
+    await save.click();
+    await call.started();
+    await page.getByRole("tab", { name: "Table", exact: true }).click();
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await form.click();
+    await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    await name.fill("Edited after returning");
+    await call.release();
+
+    await expect(picker).not.toHaveValue("");
+    const id = await picker.inputValue();
+    await expect(name).toHaveValue("Edited after returning");
+    await expect(page.locator(".studio-dirty")).toBeVisible();
+    await save.click();
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+    await expect(picker).toHaveValue(id);
+    await expect(picker.locator("option")).toHaveCount(count + 1);
+    expect(errors).toEqual([]);
+  });
+
   test("a first form save that lands after leaving Form view keeps one layout", async ({
     page,
   }) => {

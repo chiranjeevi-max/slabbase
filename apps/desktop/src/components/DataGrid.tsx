@@ -209,7 +209,7 @@ function useGridViewport(rowHeight: number) {
     // the two clicks and the edit never starts.
     selectTimer.current = window.setTimeout(() => {
       selectTimer.current = null;
-      void selectRow(id);
+      if (useStore.getState().selectedId === id) void selectRow(id);
     }, 180);
   };
 
@@ -377,7 +377,7 @@ function GridViewport({
         const fromPointer = pointerFocus.current;
         pointerFocus.current = false;
         if (fromPointer || event.target !== event.currentTarget) return;
-        if (!active && rows.length > 0 && !useStore.getState().creating) {
+        if (!active && rows.length > 0) {
           setActive({ id: rows[0]!.id, column: 0 });
           void selectRow(rows[0]!.id);
         }
@@ -440,11 +440,7 @@ function GridViewport({
                     id: record.id,
                     column: colindex >= 2 ? colindex - 2 : (active?.column ?? 0),
                   });
-                  // Highlight immediately. The inspector still opens after the
-                  // double-click window so a double-click can start a cell edit.
-                  if (!useStore.getState().creating) {
-                    useStore.setState({ selectedId: record.id });
-                  }
+                  void selectRow(record.id, "highlight");
                 }}
                 onClick={() => selectSoon(record.id)}
                 onContextMenu={(event) => {
@@ -485,20 +481,7 @@ function GridViewport({
                           window.clearTimeout(selectTimer.current);
                           selectTimer.current = null;
                         }
-                        const state = useStore.getState();
-                        // An open New Record draft owns the inspector. A grid
-                        // click may start an inline edit, but it must not
-                        // change the selection underneath the draft.
-                        if (!state.creating) {
-                          if (state.inspectorOpen) {
-                            // The panel is already visible; load the row so the
-                            // heading and fields do not blank out after the
-                            // selection changes.
-                            void state.selectRow(record.id);
-                          } else {
-                            useStore.setState({ selectedId: record.id });
-                          }
-                        }
+                        if (useStore.getState().inspectorOpen) void selectRow(record.id);
                         setEditing({ id: record.id, column: column.name });
                       }}
                     >
@@ -929,10 +912,7 @@ function recordMenuItems(id: number): ContextMenuItem[] {
     {
       label: "Inspect Record",
       icon: "panelRight",
-      onSelect: () => {
-        void state.selectRow(id);
-        state.setInspectorOpen(true);
-      },
+      onSelect: () => void state.selectRow(id),
     },
     {
       label: "Copy Record ID",
