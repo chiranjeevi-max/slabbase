@@ -122,7 +122,7 @@ export interface AppStore {
   closeHistory: () => void;
   restoreRevision: (auditId: number) => Promise<boolean>;
 
-  selectRow: (id: number) => Promise<void>;
+  selectRow: (id: number, intent?: "highlight" | "inspect") => Promise<void>;
   updatePortalRow: (
     table: string,
     id: number,

@@ -110,14 +110,17 @@ export function recordActions({
       }
     },
 
-    selectRow: async (id) => {
+    selectRow: async (id, intent = "inspect") => {
       const state = get();
-      if (!state.activeTable) return;
+      if (!state.activeTable || state.creating) return;
+      if (intent === "highlight") {
+        set({ selectedId: id });
+        return;
+      }
       const table = state.activeTable;
       const token = ++inspectorRequest.token;
       set({
         selectedId: id,
-        creating: false,
         inspectorOpen: true,
         historyOpen: false,
         historyLoading: false,

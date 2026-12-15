@@ -117,7 +117,7 @@ Toolbar geometry:
 
 - The inspector shows only the record that is currently selected. A read that resolves after a table switch or a newer selection is discarded, and a pending row selection is cancelled by a table switch.
 - Double-clicking another row while the inspector is open loads that row into the inspector.
-- A New Record draft owns the inspector until it is saved or cancelled. Grid clicks and double-clicks do not change the selection while a draft is open.
+- A New Record draft owns the inspector until it is saved or cancelled. Grid focus, a delayed single click, and double-click editing must leave the draft values and record selection intact.
 - Unsaved Form Studio edits survive a schema refresh, including one caused by the user's own save.
 - A first save attaches the assigned layout ID to the local draft and keeps edits made while the save was pending. Selecting another form keeps that form active when an earlier save completes.
 - A save or rename that completes after a table switch preserves the newer table view and record selection.
@@ -272,7 +272,7 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 | WCAG 2.2 AA | `axe WCAG 2.2 AA scan finds no serious violations` |
 | Stale inspector reads | `a stale inspector read cannot replace a newer table selection`, `a delayed row select is cancelled by a table switch`, `a delayed undo read cannot close a record restored by redo` |
 | Inspector follows double-click | `double-clicking another row refreshes an open inspector` |
-| Draft isolation | `a grid double-click does not steal an open draft` |
+| Draft isolation | `a delayed grid click preserves a typed New Record draft`, `a grid double-click does not steal an open draft` |
 | Form Studio edit retention | `unsaved item edits survive a schema refresh` |
 | Form Studio palette | `form palette items support keyboard activation and pointer dragging` |
 | Form Studio canvas | `canvas items support keyboard selection and visible focus`, `the snap preview matches palette drops and canvas moves at the right edge`, `the form inspector accepts vertical grid values above 40` |

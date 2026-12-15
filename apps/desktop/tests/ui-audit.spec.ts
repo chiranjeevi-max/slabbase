@@ -2507,6 +2507,27 @@ test.describe("inspector state", () => {
 });
 
 test.describe("draft isolation", () => {
+  test("a delayed grid click preserves a typed New Record draft", async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "draft isolation runs once");
+    const errors = await boot(page);
+    await page.clock.install();
+    await page.getByTestId("sub-toolbar").getByRole("button", { name: "+ New Record" }).click();
+    const inspector = page.getByTestId("inspector");
+    const name = inspector.getByRole("textbox", { name: "Name", exact: true });
+    await name.fill("Unsaved client");
+    const row = page.getByTestId("grid-row").nth(1);
+    await row.locator('[data-column="Name"]').click();
+    await page.clock.fastForward(250);
+
+    await expect(inspector.getByRole("heading", { name: "New Record" })).toBeVisible();
+    await expect(name).toHaveValue("Unsaved client");
+    await expect(page.locator(".grid-row.selected")).toHaveCount(0);
+    await inspector.getByRole("button", { name: "Cancel" }).first().click();
+    await row.click();
+    await expect(row).toHaveAttribute("aria-selected", "true");
+    expect(errors).toEqual([]);
+  });
+
   test("a grid double-click does not steal an open draft", async ({ page }) => {
     const width = page.viewportSize()?.width ?? 0;
     test.skip(width !== 1440, "draft isolation runs once at the laptop size");
