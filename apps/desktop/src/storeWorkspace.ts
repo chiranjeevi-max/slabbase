@@ -22,12 +22,11 @@ export function firstEditableColumn(schema: Schema | null, table: string | null)
 
 const RECENT_KEY = "slabbase.recent";
 
-// The recent shortcut is optional; a full or blocked localStorage must not block opening.
 function rememberRecent(path: string): void {
   try {
     window.localStorage.setItem(RECENT_KEY, path);
   } catch {
-    // The workspace is open either way.
+    // A full or blocked localStorage must not prevent opening the workspace.
   }
 }
 
@@ -44,14 +43,22 @@ function forgetRecent(path: string): void {
 // Storage returns the log newest first, one page per call.
 const AUDIT_PAGE = 100;
 
-// Overlays and check results describe one workspace. Opening or closing a
-// workspace must not leave the previous one's drawer or integrity verdict up.
-const WORKSPACE_SCOPED_RESET = {
+// Startup and every file switch use the same workspace-scoped defaults.
+export const EMPTY_WORKSPACE = {
   info: null,
   schema: null,
+  undoState: {
+    can_undo: false,
+    can_redo: false,
+    undo_label: null,
+    redo_label: null,
+    depth: 0,
+  },
   activeLayoutId: null,
   paletteOpen: false,
   schemaOpen: false,
+  schemaTab: "table",
+  schemaTargetTable: null,
   importOpen: false,
   printOpen: false,
   auditOpen: false,
@@ -60,7 +67,9 @@ const WORKSPACE_SCOPED_RESET = {
   integrity: "ok",
   integrityReport: null,
   integrityCheckedAt: null,
+  formStatus: null,
   formDrafts: {},
+  pendingFormSaves: [],
   filterChoice: null,
   view: "table",
 } satisfies Partial<AppStore>;
@@ -101,45 +110,51 @@ export function workspaceActions({
     get().closeRecord();
     rows.reset();
     const workspaceGeneration = get().workspaceGeneration + 1;
-    set({ ...WORKSPACE_SCOPED_RESET, workspaceGeneration, booting, busy: booting });
-    return workspaceGeneration;
+    set({ ...EMPTY_WORKSPACE, workspaceGeneration, booting });
   };
+
+  // The shell switches one shared database. Order the switches themselves,
+  // but let a newer one supersede metadata and page reads from the last one.
+  let latestSwitch: Promise<WorkspaceInfoDto | null> | null = null;
 
   const loadWorkspace = async (
     load: () => Promise<WorkspaceInfoDto | null>,
     success?: string,
     openedPath?: string,
   ): Promise<boolean> => {
+    const request = latestSwitch ? latestSwitch.then(load, load) : load();
+    latestSwitch = request;
     set({ busy: true });
-    let generation = get().workspaceGeneration;
     try {
-      const info = await load();
-      if (!success && get().workspaceGeneration !== generation) return false;
+      const info = await request;
       // A rejected open leaves the current workspace intact. Once storage
       // switches files, its previous schema and drafts no longer apply.
-      generation = resetWorkspace(info !== null);
-      if (!info) return false;
+      resetWorkspace(info !== null);
+      if (latestSwitch !== request || !info) return false;
 
       const [schema, undoState] = await Promise.all([api.getSchema(), api.undoState()]);
-      if (get().workspaceGeneration !== generation) return false;
+      if (latestSwitch !== request) return false;
       set({ info, schema, undoState, booting: false });
       // Reconcile selects the table synchronously, before the first page arrives.
       const loading = rows.reconcile();
       set({ activeLayoutId: layoutFor(schema, get().activeTable)?.id ?? null });
       await loading;
-      if (get().workspaceGeneration !== generation) return false;
+      if (latestSwitch !== request) return false;
       if (success) {
         if (info.path) rememberRecent(info.path);
         notify("success", success);
       }
       return true;
     } catch (error) {
-      if (get().workspaceGeneration !== generation) return false;
+      if (latestSwitch !== request) return false;
       if (openedPath) forgetRecent(openedPath);
       notifyError(error);
       return false;
     } finally {
-      if (get().workspaceGeneration === generation) set({ booting: false, busy: false });
+      if (latestSwitch === request) {
+        latestSwitch = null;
+        set({ booting: false, busy: false });
+      }
     }
   };
 
@@ -159,12 +174,10 @@ export function workspaceActions({
     },
 
     closeWorkspace: async () => {
-      try {
+      await loadWorkspace(async () => {
         await api.closeWorkspace();
-        resetWorkspace(false);
-      } catch (error) {
-        notifyError(error);
-      }
+        return null;
+      });
     },
 
     openAudit: async () => {

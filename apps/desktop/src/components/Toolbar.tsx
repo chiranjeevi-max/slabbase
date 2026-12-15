@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { useMenuKeyboard } from "../focus";
-import { useStore } from "../store";
+import { useStore, useUndoState } from "../store";
 import { Icon } from "./Icons";
 import { AppearancePopover } from "./AppearancePopover";
 
@@ -25,7 +25,7 @@ export function Toolbar({
   const activeTable = useStore((state) => state.activeTable);
   const hasTables = useStore((state) => (state.schema?.tables.length ?? 0) > 0);
   const inspectorOpen = useStore((state) => state.inspectorOpen);
-  const undoState = useStore((state) => state.undoState);
+  const undoState = useUndoState();
   const setPaletteOpen = useStore((state) => state.setPaletteOpen);
   const setView = useStore((state) => state.setView);
   const toggleInspector = useStore((state) => state.toggleInspector);

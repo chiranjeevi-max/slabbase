@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Layout, LayoutItem, Table } from "../bindings";
 import { useStore } from "../store";
-import { activeFormDraft } from "../storeForms";
+import { activeFormDraft, isSavingLayout } from "../storeForms";
 import { layoutFor } from "../storeWorkspace";
 import { confirmDestructive } from "../native";
 import { newItemId } from "../types";
@@ -190,8 +190,8 @@ function useStudioState() {
   const layout = draft?.layout
     ?? schema?.layouts.find((item) => item.id === activeLayoutId && item.table === activeTable)
     ?? layoutFor(schema, activeTable);
-  const dirty = Boolean(draft?.layout);
-  const saving = Boolean(draft?.pending);
+  const dirty = Boolean(draft);
+  const saving = useStore((state) => layout !== null && isSavingLayout(state, layout));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snap, setSnap] = useState<GridRect | null>(null);
   const [dragItem, setCurrentDragItem] = useState<StudioItemSource | null>(null);
@@ -209,35 +209,32 @@ function useStudioState() {
     setSnap(null);
   };
 
-  const chooseLayout = async (id: string) => {
-    // A new draft occupies the saved layout's slot until its first save.
-    if (id !== activeLayoutId || layout?.id !== "") {
-      setSelectedId(null);
-      useStore.getState().selectLayout(id);
-      return;
+  const replaceDraft = async (next: Layout | null) => {
+    if (draft) {
+      const message = next
+        ? "Discard the unsaved form changes and start a new form?"
+        : "Discard the unsaved form and return to the saved one?";
+      if (!(await confirmDestructive(message, "Discard Changes", "Discard"))) return;
+      // Only the same draft and edits in the active workspace slot were confirmed.
+      const active = activeFormDraft(useStore.getState());
+      if (active?.token !== draft.token || active.layout !== draft.layout) return;
     }
-    const discard = await confirmDestructive(
-      "Discard the unsaved form and return to the saved one?",
-      "Discard Changes",
-      "Discard",
-    );
-    if (!discard || activeFormDraft(useStore.getState()) !== draft) return;
     setSelectedId(null);
-    update(null);
+    update(next, "replace");
   };
 
-  const startForm = async () => {
-    if (!table) return;
-    if (dirty) {
-      const discard = await confirmDestructive(
-        "Discard the unsaved form changes and start a new form?",
-        "Discard Changes",
-        "Discard",
-      );
-      if (!discard || activeFormDraft(useStore.getState()) !== draft) return;
+  const chooseLayout = (id: string) => {
+    // A new draft occupies the saved layout's slot until its first save.
+    if (id === activeLayoutId && layout?.id === "") {
+      void replaceDraft(null);
+      return;
     }
     setSelectedId(null);
-    update(defaultLayout(table), "replace");
+    useStore.getState().selectLayout(id);
+  };
+
+  const startForm = () => {
+    if (table) void replaceDraft(defaultLayout(table));
   };
 
   const save = () => {

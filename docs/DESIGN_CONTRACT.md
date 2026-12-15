@@ -120,6 +120,8 @@ Toolbar geometry:
 - A New Record draft owns the inspector until it is saved or cancelled. Grid focus, a delayed single click, and double-click editing must leave the draft values and record selection intact.
 - Unsaved Form Studio edits survive a schema refresh, including one caused by the user's own save.
 - A first save attaches the assigned layout ID to the draft and keeps edits made while the save was pending. Reopening Form before it finishes still shows `Saving…` and prevents a second submission. Selecting another form keeps that form active when an earlier save completes.
+- Returning to a saved layout while its write is in progress still shows `Saving…`, even after starting and discarding a new form. Other forms remain editable and saveable. Workspace Undo and Redo are unavailable until all form writes settle.
+- A failed save leaves the same edits available for discard. A confirmation applies only to the version of the draft shown when the prompt opened, in the same workspace, table, and layout.
 - A save or rename that completes after a table switch preserves the newer table view and record selection.
 - A first form save that completes after the user leaves Form view still moves the draft to the saved layout, and Form view reopens on that layout unless the user picked another form; the form never saves twice. A discard confirmed while the save is in flight keeps the saved form's later edits where they are.
 - Undo or redo closes the inspector when it removes the selected record. A schema change that moves to another table ends an open New Record draft.
@@ -127,6 +129,7 @@ Toolbar geometry:
 - A filtered grid reports the match count from storage on every page; table metadata counts only an unfiltered view. Until a new filter's first page lands, the status bar reads `Filtering…` instead of a count, and a filter whose page failed shows no count.
 - Choosing the active table, a palette record hit, or `⌘N` from Form or Schema view returns to Table view.
 - Opening or closing a workspace dismisses the previous workspace's overlays and integrity result. Open, Create, and Load Sample report success only after loading the schema and undo state. A metadata failure leaves the launcher showing the error without adding a recent path. Page errors stay in the grid with Retry.
+- Workspace switches run in request order. Only the latest request may show a workspace, update the recent path, or report the outcome. Closing a workspace also supersedes pending loads.
 - The audit log reloads after undo or redo and loads older entries on request; the status bar shows `100+` while older entries remain. A reload never reopens a drawer the user closed or replaces a newer reload's page, and older pages skip entries that newer changes pushed down. The drawer footer reads `Every change is recorded here.`
 - Once a newer read starts for the same record, an older read cannot clear that record's inspector.
 - Snap previews use the same grid position and size as the final drop. The inspector and canvas share the layout's row and height limits.
@@ -284,7 +287,8 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 | Grid semantics | `the grid exposes row, column, sort, and active-cell semantics` |
 | Failed save recovery | `a failed field save keeps the failure visible and retries` |
 | Horizontal overflow cue | `horizontal overflow shows a fade until the end` |
-| Form dirty guard | `form studio warns before discarding a dirty draft` |
+| Form dirty guard | `form studio warns before discarding a dirty draft`, `discard after a failed save opens the saved layout`, `discard after a failed save opens the new form`, `a discard prompt cannot replace later form edits` |
+| Pending form writes and history | `returning to a saved layout keeps its write pending after discard` |
 | Compact WCAG scan | `axe WCAG 2.2 AA scan passes in a compact window @compact` |
 | Live filter and filtered counts | `filtering applies while typing and reports matches` |
 | Filter IME safety | `filter waits for IME composition to finish` |

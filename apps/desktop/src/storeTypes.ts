@@ -35,6 +35,12 @@ export interface FormStatus {
   items: number;
 }
 
+export interface FormDraft {
+  /** Stable across edits, fresh when New Form replaces a draft in the same slot. */
+  token: symbol;
+  layout: Layout;
+}
+
 export interface AppStore {
   info: WorkspaceInfoDto | null;
   schema: Schema | null;
@@ -45,7 +51,8 @@ export interface AppStore {
   resolvedTheme: ResolvedTheme;
   appearanceOpen: boolean;
   formStatus: FormStatus | null;
-  formDrafts: Record<string, { layout?: Layout; pending?: Layout }>;
+  formDrafts: Record<string, FormDraft>;
+  pendingFormSaves: readonly FormDraft[];
   toast: Toast | null;
 
   activeTable: string | null;

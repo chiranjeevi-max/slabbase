@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import type { Layout } from "./bindings";
+import type { Layout, UndoState, WorkspaceInfoDto } from "./bindings";
 import { activeFormDraft } from "./storeForms";
 
 vi.mock("./api", async (original) => ({
@@ -12,14 +12,27 @@ vi.mock("./api", async (original) => ({
     loadSample: vi.fn(),
     getSchema: vi.fn(),
     saveLayout: vi.fn(),
+    undo: vi.fn(),
+    redo: vi.fn(),
     undoState: vi.fn(),
   },
 }));
 
 const { useStore } = await import("./store");
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((accept, fail) => {
+    resolve = accept;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 afterEach(() => {
   useStore.setState(useStore.getInitialState(), true);
+  vi.resetAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -32,11 +45,79 @@ describe("form saves", () => {
 
   beforeEach(() => {
     vi.stubGlobal("window", { setTimeout: vi.fn() });
+    vi.mocked(api.undoState).mockResolvedValue(useStore.getState().undoState);
     useStore.setState({
       activeTable: layout.table,
       schema: { tables: [], layouts: [], relations: [] },
     });
     useStore.getState().setFormDraft(layout);
+  });
+
+  it.each(["success", "failure"])("blocks a second write until %s after discard", async (outcome) => {
+    const { selectLayout, setFormDraft, saveLayout } = useStore.getState();
+    selectLayout(saved.id);
+    setFormDraft(saved);
+    const write = deferred<Layout>();
+    vi.mocked(api.saveLayout).mockReturnValueOnce(write.promise);
+    const pending = saveLayout(saved);
+    setFormDraft(layout, "replace");
+    setFormDraft(null);
+    const edited = { ...saved, name: "Edited after discard" };
+    setFormDraft(edited);
+    expect(await saveLayout(edited)).toBeNull();
+    expect(api.saveLayout).toHaveBeenCalledTimes(1);
+
+    if (outcome === "success") write.resolve(saved);
+    else write.reject(new Error("Save failed"));
+    await pending;
+    expect(activeFormDraft(useStore.getState())?.layout).toBe(edited);
+    vi.mocked(api.saveLayout).mockResolvedValueOnce(edited);
+    expect(await saveLayout(edited)).toBe(edited);
+    expect(api.saveLayout).toHaveBeenCalledTimes(2);
+  });
+
+  it("blocks undo and redo while a discarded form is saving", async () => {
+    const { saveLayout, setFormDraft, undo, redo } = useStore.getState();
+    vi.mocked(api.saveLayout).mockResolvedValueOnce(saved);
+    const pending = saveLayout(layout);
+    setFormDraft(null);
+    await Promise.all([pending, undo(), redo()]);
+    expect(api.undo).not.toHaveBeenCalled();
+    expect(api.redo).not.toHaveBeenCalled();
+  });
+
+  it("lets a replacement draft save independently in the same slot", async () => {
+    const { saveLayout, setFormDraft } = useStore.getState();
+    const oldWrite = deferred<Layout>();
+    const replacement = { ...layout, name: "Replacement" };
+    const newer = { ...replacement, id: "replacement" };
+    vi.mocked(api.saveLayout).mockReturnValueOnce(oldWrite.promise).mockResolvedValueOnce(newer);
+    const first = saveLayout(layout);
+    setFormDraft(replacement, "replace");
+    expect(await saveLayout(replacement)).toBe(newer);
+    expect(useStore.getState().pendingFormSaves).toHaveLength(1);
+    oldWrite.resolve(saved);
+    await first;
+    expect(useStore.getState().activeLayoutId).toBe(newer.id);
+    expect(useStore.getState().pendingFormSaves).toHaveLength(0);
+  });
+
+  it("keeps the newer undo state when the previous save's metadata arrives last", async () => {
+    const { saveLayout, setFormDraft, undoState } = useStore.getState();
+    const stale = deferred<UndoState>();
+    const edited = { ...saved, name: "Second version" };
+    vi.mocked(api.saveLayout).mockResolvedValueOnce(saved).mockResolvedValueOnce(edited);
+    vi.mocked(api.undoState)
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({ ...undoState, depth: 2 });
+    const first = saveLayout(layout);
+    await vi.waitFor(() => expect(api.undoState).toHaveBeenCalledOnce());
+    setFormDraft(edited);
+    await saveLayout(edited);
+    stale.resolve({ ...undoState, depth: 1 });
+    await first;
+    expect(useStore.getState().undoState.depth).toBe(2);
+    expect(useStore.getState().toast?.message).toBe("Form Second version saved");
   });
 
   it("keeps edits retryable when a save fails and uses the assigned ID after a retry", async () => {
@@ -46,7 +127,7 @@ describe("form saves", () => {
     const edited = { ...layout, name: "Updated contacts" };
     setFormDraft(edited);
     expect(await first).toBeNull();
-    expect(activeFormDraft(useStore.getState())).toEqual({ layout: edited });
+    expect(activeFormDraft(useStore.getState())?.layout).toBe(edited);
 
     vi.mocked(api.saveLayout).mockResolvedValueOnce({ ...saved, name: edited.name });
     vi.mocked(api.undoState).mockRejectedValueOnce(new Error("Undo state unavailable"));
@@ -57,13 +138,13 @@ describe("form saves", () => {
   });
 
   it("ignores a late save after closing and reopening the same table", async () => {
-    let finish!: (result: Layout) => void;
-    vi.mocked(api.saveLayout).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const write = deferred<Layout>();
+    vi.mocked(api.saveLayout).mockReturnValueOnce(write.promise);
     const pending = useStore.getState().saveLayout(layout);
     await useStore.getState().closeWorkspace();
     useStore.setState({ activeTable: layout.table, schema: { tables: [], layouts: [], relations: [] } });
     useStore.getState().setFormDraft({ ...layout, name: "Different workspace" });
-    finish(saved);
+    write.resolve(saved);
     await pending;
     expect(useStore.getState().schema?.layouts).toEqual([]);
     expect(activeFormDraft(useStore.getState())?.layout?.name).toBe("Different workspace");
@@ -86,9 +167,62 @@ describe("workspace readiness", () => {
       },
     });
     vi.mocked(api.getSchema).mockResolvedValue({ layouts: [], relations: [], tables: [] });
+    vi.mocked(api.undoState).mockResolvedValue(useStore.getState().undoState);
+  });
+
+  it.each([
+    ["openWorkspace", () => useStore.getState().openWorkspace(info.path)],
+    ["createWorkspace", () => useStore.getState().createWorkspace(info.path, info.name)],
+    ["loadSample", () => useStore.getState().loadSample()],
+  ] as const)(
+    "orders the next open behind %s and publishes only the newer workspace",
+    async (method, start) => {
+      const newer = { ...info, path: "Newer.slab", name: "Newer" };
+      const earlier = deferred<WorkspaceInfoDto>();
+      const later = deferred<WorkspaceInfoDto>();
+      vi.mocked(api[method]).mockReturnValueOnce(earlier.promise);
+      vi.mocked(api.openWorkspace).mockReturnValueOnce(later.promise);
+      const first = start();
+      const second = useStore.getState().openWorkspace(newer.path);
+      expect(api.openWorkspace).not.toHaveBeenCalledWith(newer.path);
+      earlier.resolve(info);
+      await first;
+      expect(useStore.getState().busy).toBe(true);
+      expect(window.localStorage.getItem("slabbase.recent")).toBeNull();
+      later.resolve(newer);
+      expect(await second).toBe(true);
+      expect(useStore.getState().info).toBe(newer);
+      expect(api.getSchema).toHaveBeenCalledTimes(1);
+      expect(api.undoState).toHaveBeenCalledTimes(1);
+      expect(window.localStorage.getItem("slabbase.recent")).toBe(newer.path);
+    },
+  );
+
+  it("continues opening after a superseded request fails", async () => {
+    vi.mocked(api.openWorkspace)
+      .mockRejectedValueOnce(new Error("Older request failed"))
+      .mockResolvedValueOnce(info);
+    const first = useStore.getState().openWorkspace("Missing.slab");
+    const second = useStore.getState().openWorkspace(info.path);
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(useStore.getState().info).toBe(info);
+    expect(useStore.getState().toast?.message).toBe("Workspace opened");
+  });
+
+  it("does not reopen a workspace after a later close", async () => {
+    vi.mocked(api.openWorkspace).mockResolvedValueOnce(info);
+    const first = useStore.getState().openWorkspace(info.path);
+    const closed = useStore.getState().closeWorkspace();
+    await closed;
+    expect(await first).toBe(false);
+    expect(useStore.getState().info).toBeNull();
+    expect(window.localStorage.getItem("slabbase.recent")).toBeNull();
   });
 
   it("reports an incomplete create to the sample launcher", async () => {
+    const { undoState } = useStore.getState();
+    useStore.setState({ undoState: { ...undoState, depth: 1, can_undo: true } });
     vi.mocked(api.createWorkspace).mockResolvedValueOnce(info);
     vi.mocked(api.undoState).mockRejectedValueOnce(new Error("Undo state unavailable"));
     const created = await useStore.getState().createWorkspace(info.path, info.name);
@@ -96,6 +230,7 @@ describe("workspace readiness", () => {
     expect(window.localStorage.getItem("slabbase.recent")).toBeNull();
     expect(useStore.getState().toast?.message).toBe("Undo state unavailable");
     expect(useStore.getState().busy).toBe(false);
+    expect(useStore.getState().undoState).toEqual(undoState);
   });
 
   it("does not replace a sample metadata error with success", async () => {
@@ -108,16 +243,14 @@ describe("workspace readiness", () => {
 
   it("keeps the newer recent path when the same workspace opens twice", async () => {
     vi.mocked(api.openWorkspace).mockResolvedValue(info);
-    const undo = useStore.getState().undoState;
-    let finish!: (result: typeof undo) => void;
-    vi.mocked(api.undoState)
-      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
-      .mockResolvedValueOnce(undo);
+    const stale = deferred<UndoState>();
+    vi.mocked(api.undoState).mockReturnValueOnce(stale.promise);
     const first = useStore.getState().openWorkspace(info.path);
-    await Promise.resolve();
+    await vi.waitFor(() => expect(api.undoState).toHaveBeenCalledOnce());
     expect(await useStore.getState().openWorkspace(info.path)).toBe(true);
-    finish(undo);
+    stale.resolve({ ...useStore.getState().undoState, depth: 1 });
     expect(await first).toBe(false);
+    expect(useStore.getState().undoState.depth).toBe(0);
     expect(window.localStorage.getItem("slabbase.recent")).toBe(info.path);
   });
 });

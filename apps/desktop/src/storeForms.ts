@@ -1,7 +1,7 @@
 import type { StoreApi } from "zustand";
 import { api } from "./api";
 import type { Layout } from "./bindings";
-import type { AppStore } from "./storeTypes";
+import type { AppStore, FormDraft } from "./storeTypes";
 
 function draftKey(state: AppStore): string {
   return `${state.activeTable ?? ""}|${state.activeLayoutId ?? ""}`;
@@ -11,24 +11,30 @@ export function activeFormDraft(state: AppStore) {
   return state.formDrafts[draftKey(state)];
 }
 
-function finishSave(state: AppStore, key: string, snapshot: Layout, saved?: Layout) {
-  const entry = state.formDrafts[key];
-  // A replacement draft can reuse the key, but not the pending snapshot.
-  if (entry?.pending !== snapshot) return {};
+export function isSavingLayout(state: AppStore, layout: Layout): boolean {
+  // Saved IDs are unique across the workspace. New forms have only a draft token.
+  const token = activeFormDraft(state)?.token;
+  return state.pendingFormSaves.some((pending) =>
+    layout.id ? pending.layout.id === layout.id : pending.token === token,
+  );
+}
+
+function finishSave(state: AppStore, key: string, snapshot: FormDraft, saved?: Layout) {
+  const pendingFormSaves = state.pendingFormSaves.filter((pending) => pending !== snapshot);
+  const draft = state.formDrafts[key];
+  if (!saved || draft?.token !== snapshot.token) return { pendingFormSaves };
 
   const formDrafts = { ...state.formDrafts };
   delete formDrafts[key];
-  if (!saved) {
-    if (entry.layout) formDrafts[key] = { layout: entry.layout };
-    return { formDrafts };
-  }
-  if (entry.layout && entry.layout !== snapshot) {
+  if (draft.layout !== snapshot.layout) {
     formDrafts[`${saved.table}|${saved.id}`] = {
-      layout: { ...entry.layout, id: saved.id, updated_at: saved.updated_at },
+      token: draft.token,
+      layout: { ...draft.layout, id: saved.id, updated_at: saved.updated_at },
     };
   }
   return {
     formDrafts,
+    pendingFormSaves,
     activeLayoutId: draftKey(state) === key ? saved.id : state.activeLayoutId,
   };
 }
@@ -49,9 +55,12 @@ export function formActions({
       const state = get();
       const key = draftKey(state);
       const formDrafts = { ...state.formDrafts };
-      if (layout === null) delete formDrafts[key];
-      else if (mode === "replace") formDrafts[key] = { layout };
-      else formDrafts[key] = { ...formDrafts[key], layout };
+      if (layout === null) {
+        delete formDrafts[key];
+      } else {
+        const token = mode === "edit" ? formDrafts[key]?.token : undefined;
+        formDrafts[key] = { token: token ?? Symbol(), layout };
+      }
       set({ formDrafts });
     },
 
@@ -59,16 +68,16 @@ export function formActions({
       const state = get();
       const { workspaceGeneration } = state;
       const key = draftKey(state);
-      const draft = state.formDrafts[key];
-      if (draft?.pending) return null;
-      set({ formDrafts: { ...state.formDrafts, [key]: { ...draft, pending: layout } } });
+      if (!state.schema || isSavingLayout(state, layout)) return null;
+      const snapshot = { token: state.formDrafts[key]?.token ?? Symbol(), layout };
+      set({ pendingFormSaves: [...state.pendingFormSaves, snapshot] });
 
       let saved: Layout;
       try {
         saved = await api.saveLayout(layout);
       } catch (error) {
         if (get().workspaceGeneration !== workspaceGeneration) return null;
-        set(finishSave(get(), key, layout));
+        set(finishSave(get(), key, snapshot));
         notifyError(error);
         return null;
       }
@@ -81,14 +90,17 @@ export function formActions({
       if (index < 0) layouts.push(saved);
       else layouts[index] = saved;
 
-      set({ schema: { ...current.schema, layouts }, ...finishSave(current, key, layout, saved) });
+      const schema = { ...current.schema, layouts };
+      set({ schema, ...finishSave(current, key, snapshot, saved) });
+      // A later save or history command owns the next undo-state read.
+      const isCurrent = () => get().schema === schema && get().historyTick === current.historyTick;
       try {
         const undoState = await api.undoState();
-        if (get().workspaceGeneration !== workspaceGeneration) return saved;
+        if (!isCurrent()) return saved;
         set({ undoState });
         notify("success", `Form ${saved.name} saved`);
       } catch (error) {
-        if (get().workspaceGeneration === workspaceGeneration) notifyError(error);
+        if (isCurrent()) notifyError(error);
       }
       return saved;
     },

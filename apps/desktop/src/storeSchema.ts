@@ -63,30 +63,23 @@ export function schemaActions({
     await get().refreshBundle();
   };
 
-  return {
-    undo: async () => {
-      try {
-        const undoState = await api.undo();
-        set((current) => ({ undoState, historyTick: current.historyTick + 1 }));
-        await refreshWorkspaceData();
-        if (get().auditOpen) await get().openAudit();
-        notify("info", undoState.redo_label ? `Undid change` : "Undone");
-      } catch (error) {
-        notifyError(error);
-      }
-    },
+  const applyHistory = async (action: "undo" | "redo") => {
+    if (get().pendingFormSaves.length) return;
+    try {
+      const undoState = await api[action]();
+      set((current) => ({ undoState, historyTick: current.historyTick + 1 }));
+      await refreshWorkspaceData();
+      if (get().auditOpen) await get().openAudit();
+      const undone = undoState.redo_label ? "Undid change" : "Undone";
+      notify("info", action === "undo" ? undone : "Redone");
+    } catch (error) {
+      notifyError(error);
+    }
+  };
 
-    redo: async () => {
-      try {
-        const undoState = await api.redo();
-        set((current) => ({ undoState, historyTick: current.historyTick + 1 }));
-        await refreshWorkspaceData();
-        if (get().auditOpen) await get().openAudit();
-        notify("info", "Redone");
-      } catch (error) {
-        notifyError(error);
-      }
-    },
+  return {
+    undo: () => applyHistory("undo"),
+    redo: () => applyHistory("redo"),
 
     createTable: async (draft) => {
       try {
