@@ -3377,6 +3377,27 @@ test.describe("audit log paging", () => {
 });
 
 test.describe("recent workspace", () => {
+  test("a schema read failure keeps the launcher error instead of reporting success", async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "workspace failure pass runs once");
+    const errors = await boot(page);
+    const result = await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const { api } = await import("/src/api.ts");
+      const getSchema = api.getSchema;
+      api.getSchema = async () => { throw new Error("Schema read failed"); };
+      try {
+        const opened = await useStore.getState().openWorkspace("Unreadable.slab");
+        return { opened, recent: localStorage.getItem("slabbase.recent") };
+      } finally {
+        api.getSchema = getSchema;
+      }
+    });
+    expect(result).toEqual({ opened: false, recent: null });
+    await expect(page.getByRole("button", { name: "Open Workspace", exact: true })).toBeVisible();
+    await expect(page.getByTestId("toast")).toContainText("Schema read failed");
+    expect(errors).toEqual([]);
+  });
+
   test("only a workspace that opened becomes the recent one", async ({ page }) => {
     const width = page.viewportSize()?.width ?? 0;
     test.skip(width !== 1440, "recent path pass runs once");

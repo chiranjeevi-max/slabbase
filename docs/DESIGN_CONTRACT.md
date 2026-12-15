@@ -126,7 +126,7 @@ Toolbar geometry:
 - Sort and filter state never names a column the active table no longer has: a schema change drops it, and a move to another table clears it. The filter column defaults to the first column that can be filtered.
 - A filtered grid reports the match count from storage on every page; table metadata counts only an unfiltered view. Until a new filter's first page lands, the status bar reads `Filtering…` instead of a count, and a filter whose page failed shows no count.
 - Choosing the active table, a palette record hit, or `⌘N` from Form or Schema view returns to Table view.
-- Opening or closing a workspace dismisses the previous workspace's overlays and integrity result. Only a workspace that opened is remembered as recent.
+- Opening or closing a workspace dismisses the previous workspace's overlays and integrity result. Open, Create, and Load Sample report success only after loading the schema and undo state. A metadata failure leaves the launcher showing the error without adding a recent path. Page errors stay in the grid with Retry.
 - The audit log reloads after undo or redo and loads older entries on request; the status bar shows `100+` while older entries remain. A reload never reopens a drawer the user closed or replaces a newer reload's page, and older pages skip entries that newer changes pushed down. The drawer footer reads `Every change is recorded here.`
 - Once a newer read starts for the same record, an older read cannot clear that record's inspector.
 - Snap previews use the same grid position and size as the final drop. The inspector and canvas share the layout's row and height limits.
@@ -297,7 +297,7 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 | Schema changes keep the query valid | `dropping the sorted and filtered column keeps the grid readable`, `the filter column skips a leading computed column` |
 | Table view routing | `choosing the active table from Schema view returns to its grid`, `a palette record hit in the active table opens it from Schema view`, `New Record from Schema view opens the draft beside the grid` |
 | Layered Escape and palette IME | `Escape in the palette leaves the audit drawer open`, `IME composition Enter does not run a palette command` |
-| Workspace-scoped state | `a schema error clears when another table is chosen`, `a record draft ends when an undo removes its table`, `closing the workspace dismisses its overlays and integrity result`, `only a workspace that opened becomes the recent one` |
+| Workspace-scoped state | `a schema error clears when another table is chosen`, `a record draft ends when an undo removes its table`, `closing the workspace dismisses its overlays and integrity result`, `only a workspace that opened becomes the recent one`, `a schema read failure keeps the launcher error instead of reporting success` |
 | Form draft persistence | `an unsaved form survives leaving Form view`, `an unsaved form survives the compact-window notice`, `a saved form clears its draft`, `choosing the saved layout over a new form asks, then restores it` |
 | Audit log freshness and paging | `undo inside the audit log reloads its entries`, `older audit entries load on request` |
 | Menu, tab, and palette keyboard models | `Escape returns focus to the export button`, `the workspace menu takes focus and supports arrow keys`, `the export menu moves focus with arrow keys`, `the view switcher is one tab stop with arrow-key selection`, `the palette is a combobox that announces its active option` |

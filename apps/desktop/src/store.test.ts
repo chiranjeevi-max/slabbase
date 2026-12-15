@@ -7,6 +7,10 @@ vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
   api: {
     closeWorkspace: vi.fn(async () => {}),
+    openWorkspace: vi.fn(),
+    createWorkspace: vi.fn(),
+    loadSample: vi.fn(),
+    getSchema: vi.fn(),
     saveLayout: vi.fn(),
     undoState: vi.fn(),
   },
@@ -63,6 +67,58 @@ describe("form saves", () => {
     await pending;
     expect(useStore.getState().schema?.layouts).toEqual([]);
     expect(activeFormDraft(useStore.getState())?.layout?.name).toBe("Different workspace");
+  });
+});
+
+describe("workspace readiness", () => {
+  const info = {
+    name: "Studio", path: "Studio.slab", formatVersion: 2, journalMode: "wal", tables: [],
+  };
+
+  beforeEach(() => {
+    const recent = new Map<string, string>();
+    vi.stubGlobal("window", {
+      setTimeout: vi.fn(),
+      localStorage: {
+        getItem: (key: string) => recent.get(key) ?? null,
+        setItem: (key: string, value: string) => recent.set(key, value),
+        removeItem: (key: string) => recent.delete(key),
+      },
+    });
+    vi.mocked(api.getSchema).mockResolvedValue({ layouts: [], relations: [], tables: [] });
+  });
+
+  it("reports an incomplete create to the sample launcher", async () => {
+    vi.mocked(api.createWorkspace).mockResolvedValueOnce(info);
+    vi.mocked(api.undoState).mockRejectedValueOnce(new Error("Undo state unavailable"));
+    const created = await useStore.getState().createWorkspace(info.path, info.name);
+    expect(created).toBe(false);
+    expect(window.localStorage.getItem("slabbase.recent")).toBeNull();
+    expect(useStore.getState().toast?.message).toBe("Undo state unavailable");
+    expect(useStore.getState().busy).toBe(false);
+  });
+
+  it("does not replace a sample metadata error with success", async () => {
+    vi.mocked(api.loadSample).mockResolvedValueOnce(info);
+    vi.mocked(api.undoState).mockRejectedValueOnce(new Error("Undo state unavailable"));
+    await useStore.getState().loadSample();
+    expect(useStore.getState().toast?.message).toBe("Undo state unavailable");
+    expect(useStore.getState().booting).toBe(false);
+  });
+
+  it("keeps the newer recent path when the same workspace opens twice", async () => {
+    vi.mocked(api.openWorkspace).mockResolvedValue(info);
+    const undo = useStore.getState().undoState;
+    let finish!: (result: typeof undo) => void;
+    vi.mocked(api.undoState)
+      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(undo);
+    const first = useStore.getState().openWorkspace(info.path);
+    await Promise.resolve();
+    expect(await useStore.getState().openWorkspace(info.path)).toBe(true);
+    finish(undo);
+    expect(await first).toBe(false);
+    expect(window.localStorage.getItem("slabbase.recent")).toBe(info.path);
   });
 });
 

@@ -40,6 +40,7 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 
 - Clicking a grid row no longer replaces a New Record draft after the double-click delay.
 - Returning to Form Studio during the first save keeps the save in progress and applies later edits to the same layout.
+- Opening, creating, or loading a sample workspace no longer reports success if its schema or undo state could not be read.
 - Undoing or redoing a row edit after another process changed the same row now keeps lookup rollups and the audit before image exact.
 - Loading more rows after a sort or filter change whose first page failed no longer continues from the previous query's position.
 - Closing a workspace now clears the table's sort and filter, so the next workspace opens with an unsorted, unfiltered grid.

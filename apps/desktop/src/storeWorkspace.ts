@@ -1,6 +1,6 @@
 import type { StoreApi } from "zustand";
 import { api } from "./api";
-import type { Layout, Schema } from "./bindings";
+import type { Layout, Schema, WorkspaceInfoDto } from "./bindings";
 import type { RowView } from "./rowView";
 import type { AppStore } from "./storeTypes";
 import { isComputedColumn } from "./types";
@@ -22,9 +22,7 @@ export function firstEditableColumn(schema: Schema | null, table: string | null)
 
 const RECENT_KEY = "slabbase.recent";
 
-// Record the path only once storage has accepted it. The launcher shortcut
-// is a convenience: a full or blocked localStorage must not keep the
-// workspace that just opened off the screen.
+// The recent shortcut is optional; a full or blocked localStorage must not block opening.
 function rememberRecent(path: string): void {
   try {
     window.localStorage.setItem(RECENT_KEY, path);
@@ -49,6 +47,9 @@ const AUDIT_PAGE = 100;
 // Overlays and check results describe one workspace. Opening or closing a
 // workspace must not leave the previous one's drawer or integrity verdict up.
 const WORKSPACE_SCOPED_RESET = {
+  info: null,
+  schema: null,
+  activeLayoutId: null,
   paletteOpen: false,
   schemaOpen: false,
   importOpen: false,
@@ -95,96 +96,72 @@ export function workspaceActions({
   // changes push already-loaded entries onto the next page.
   let auditOffset = 0;
 
+  const resetWorkspace = (booting: boolean) => {
+    auditEpoch += 1;
+    get().closeRecord();
+    rows.reset();
+    const workspaceGeneration = get().workspaceGeneration + 1;
+    set({ ...WORKSPACE_SCOPED_RESET, workspaceGeneration, booting, busy: booting });
+    return workspaceGeneration;
+  };
+
+  const loadWorkspace = async (
+    load: () => Promise<WorkspaceInfoDto | null>,
+    success?: string,
+    openedPath?: string,
+  ): Promise<boolean> => {
+    set({ busy: true });
+    let generation = get().workspaceGeneration;
+    try {
+      const info = await load();
+      if (!success && get().workspaceGeneration !== generation) return false;
+      // A rejected open leaves the current workspace intact. Once storage
+      // switches files, its previous schema and drafts no longer apply.
+      generation = resetWorkspace(info !== null);
+      if (!info) return false;
+
+      const [schema, undoState] = await Promise.all([api.getSchema(), api.undoState()]);
+      if (get().workspaceGeneration !== generation) return false;
+      set({ info, schema, undoState, booting: false });
+      // Reconcile selects the table synchronously, before the first page arrives.
+      const loading = rows.reconcile();
+      set({ activeLayoutId: layoutFor(schema, get().activeTable)?.id ?? null });
+      await loading;
+      if (get().workspaceGeneration !== generation) return false;
+      if (success) {
+        if (info.path) rememberRecent(info.path);
+        notify("success", success);
+      }
+      return true;
+    } catch (error) {
+      if (get().workspaceGeneration !== generation) return false;
+      if (openedPath) forgetRecent(openedPath);
+      notifyError(error);
+      return false;
+    } finally {
+      if (get().workspaceGeneration === generation) set({ booting: false, busy: false });
+    }
+  };
+
   return {
     initialize: async () => {
-      auditEpoch += 1;
-      get().closeRecord();
-      rows.reset();
-      set({
-        ...WORKSPACE_SCOPED_RESET,
-        workspaceGeneration: get().workspaceGeneration + 1,
-        booting: true,
-      });
-      try {
-        const info = await api.workspaceInfo();
-        if (!info) {
-          set({ info: null, schema: null, booting: false });
-          return;
-        }
-        const schema = await api.getSchema();
-        const undoState = await api.undoState();
-        set({ info, schema, undoState, booting: false });
-        // Reconcile picks the first table and starts its Query before its
-        // first await, so the layout below already sees that table.
-        const loading = rows.reconcile();
-        set({ activeLayoutId: layoutFor(schema, get().activeTable)?.id ?? null });
-        await loading;
-      } catch (error) {
-        set({ booting: false, info: null, schema: null });
-        notifyError(error);
-      }
+      await loadWorkspace(api.workspaceInfo);
     },
 
-    openWorkspace: async (path) => {
-      set({ busy: true });
-      try {
-        await api.openWorkspace(path);
-        rememberRecent(path);
-        set({ busy: false });
-        await get().initialize();
-        notify("success", "Workspace opened");
-        return true;
-      } catch (error) {
-        // A recent workspace that was moved or deleted would otherwise stay
-        // on the launcher as a button that always fails.
-        forgetRecent(path);
-        set({ busy: false });
-        notifyError(error);
-        return false;
-      }
-    },
+    openWorkspace: (path) =>
+      loadWorkspace(() => api.openWorkspace(path), "Workspace opened", path),
 
-    createWorkspace: async (path, name) => {
-      set({ busy: true });
-      try {
-        await api.createWorkspace(path, name);
-        rememberRecent(path);
-        set({ busy: false });
-        await get().initialize();
-        notify("success", "Workspace created");
-        return true;
-      } catch (error) {
-        set({ busy: false });
-        notifyError(error);
-        return false;
-      }
-    },
+    createWorkspace: (path, name) =>
+      loadWorkspace(() => api.createWorkspace(path, name), "Workspace created"),
 
     loadSample: async () => {
-      set({ busy: true });
-      try {
-        await api.loadSample();
-        set({ busy: false });
-        await get().initialize();
-        notify("success", "Sample studio loaded");
-      } catch (error) {
-        set({ busy: false });
-        notifyError(error);
-      }
+      await loadWorkspace(api.loadSample, "Sample studio loaded");
     },
 
     closeWorkspace: async () => {
-      auditEpoch += 1;
       try {
         await api.closeWorkspace();
-        get().closeRecord();
-        rows.reset();
-        set({
-          ...WORKSPACE_SCOPED_RESET,
-          workspaceGeneration: get().workspaceGeneration + 1,
-          info: null,
-          schema: null,
-        });
+        resetWorkspace(false);
       } catch (error) {
         notifyError(error);
       }
