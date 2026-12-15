@@ -38,14 +38,14 @@ export interface FormStatus {
 export interface AppStore {
   info: WorkspaceInfoDto | null;
   schema: Schema | null;
+  workspaceGeneration: number;
   booting: boolean;
   busy: boolean;
   appearance: AppearancePrefs;
   resolvedTheme: ResolvedTheme;
   appearanceOpen: boolean;
   formStatus: FormStatus | null;
-  /** Unsaved Form Studio layouts keyed by `table|layoutId`. */
-  formDrafts: Record<string, Layout>;
+  formDrafts: Record<string, { layout?: Layout; pending?: Layout }>;
   toast: Toast | null;
 
   activeTable: string | null;
@@ -103,6 +103,7 @@ export interface AppStore {
   setAppearance: (patch: Partial<Omit<AppearancePrefs, "version">>) => void;
   setAppearanceOpen: (open: boolean) => void;
   setFormStatus: (status: FormStatus | null) => void;
+  setFormDraft: (layout: Layout | null, mode?: "edit" | "replace") => void;
 
   selectTable: (table: string) => Promise<void>;
   selectLayout: (id: string) => void;

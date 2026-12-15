@@ -100,7 +100,11 @@ export function workspaceActions({
       auditEpoch += 1;
       get().closeRecord();
       rows.reset();
-      set({ ...WORKSPACE_SCOPED_RESET, booting: true });
+      set({
+        ...WORKSPACE_SCOPED_RESET,
+        workspaceGeneration: get().workspaceGeneration + 1,
+        booting: true,
+      });
       try {
         const info = await api.workspaceInfo();
         if (!info) {
@@ -175,7 +179,12 @@ export function workspaceActions({
         await api.closeWorkspace();
         get().closeRecord();
         rows.reset();
-        set({ ...WORKSPACE_SCOPED_RESET, info: null, schema: null });
+        set({
+          ...WORKSPACE_SCOPED_RESET,
+          workspaceGeneration: get().workspaceGeneration + 1,
+          info: null,
+          schema: null,
+        });
       } catch (error) {
         notifyError(error);
       }

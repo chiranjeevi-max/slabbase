@@ -3522,6 +3522,38 @@ async function settle(page: Page): Promise<void> {
 }
 
 test.describe("record and form saves", () => {
+  test("returning to Form before the first save finishes keeps one layout", async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "form save pass runs once");
+    const errors = await boot(page);
+    const form = page.getByRole("tab", { name: "Form" });
+    await form.click();
+    const picker = page.getByRole("combobox", { name: "Form layout" });
+    const count = await picker.locator("option").count();
+    const name = page.getByRole("textbox", { name: "Form name" });
+    const save = page.getByRole("button", { name: "Save Form", exact: true });
+    await page.getByRole("button", { name: "New Form", exact: true }).click();
+    await name.fill("First save");
+    const call = await pauseFixtureCall(page, "saveLayout");
+    await save.click();
+    await call.started();
+    await page.getByRole("tab", { name: "Table", exact: true }).click();
+    await expect(page.getByTestId("grid-pane")).toBeVisible();
+    await form.click();
+    await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    await name.fill("Edited after returning");
+    await call.release();
+
+    await expect(picker).not.toHaveValue("");
+    const id = await picker.inputValue();
+    await expect(name).toHaveValue("Edited after returning");
+    await expect(page.locator(".studio-dirty")).toBeVisible();
+    await save.click();
+    await expect(page.locator(".studio-dirty")).toHaveCount(0);
+    await expect(picker).toHaveValue(id);
+    await expect(picker.locator("option")).toHaveCount(count + 1);
+    expect(errors).toEqual([]);
+  });
+
   test("a first form save that lands after leaving Form view keeps one layout", async ({
     page,
   }) => {

@@ -28,7 +28,6 @@ export function schemaActions({
   | "dropColumn"
   | "dropRelation"
   | "toggleIndex"
-  | "saveLayout"
   | "refreshAfterImport"
 > {
   // Resolves true when the schema forced a Query change, which already
@@ -48,7 +47,6 @@ export function schemaActions({
     const selectedLayoutId = schema.layouts.find(
       (layout) => layout.id === before.activeLayoutId && layout.table === activeTable,
     )?.id;
-    // Let Form Studio attach the first saved ID without replacing its active draft.
     const editingWithoutLayout = before.view === "form" && before.activeTable === activeTable
       && before.activeLayoutId === null;
     set({
@@ -194,18 +192,6 @@ export function schemaActions({
         const indexes = await api.toggleIndex(table, column, enabled);
         notify("success", enabled ? `Index enabled on ${column}` : `Index removed from ${column}`);
         return indexes;
-      } catch (error) {
-        notifyError(error);
-        return null;
-      }
-    },
-
-    saveLayout: async (layout) => {
-      try {
-        const saved = await api.saveLayout(layout);
-        await refreshMeta();
-        notify("success", `Form ${saved.name} saved`);
-        return saved;
       } catch (error) {
         notifyError(error);
         return null;

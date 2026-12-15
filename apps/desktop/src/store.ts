@@ -1,6 +1,7 @@
 import { firstEditableColumn, layoutFor, workspaceActions } from "./storeWorkspace";
 import { schemaActions } from "./storeSchema";
 import { recordActions } from "./storeRecords";
+import { formActions } from "./storeForms";
 import { create } from "zustand";
 import { api, SlabError } from "./api";
 import { createRowView, EMPTY_ROW_VIEW, pageQuery } from "./rowView";
@@ -83,10 +84,12 @@ export const useStore = create<AppStore>((set, get) => {
 
   return {
     ...recordActions({ set, get, notify, notifyError, inspectorRequest, rows }),
+    ...formActions({ set, get, notify, notifyError }),
     ...schemaActions({ set, get, notify, notifyError, rows }),
     ...workspaceActions({ set, get, notify, notifyError, rows }),
     info: null,
     schema: null,
+    workspaceGeneration: 0,
     booting: true,
     busy: false,
     appearance: initialAppearance,

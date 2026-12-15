@@ -119,7 +119,7 @@ Toolbar geometry:
 - Double-clicking another row while the inspector is open loads that row into the inspector.
 - A New Record draft owns the inspector until it is saved or cancelled. Grid focus, a delayed single click, and double-click editing must leave the draft values and record selection intact.
 - Unsaved Form Studio edits survive a schema refresh, including one caused by the user's own save.
-- A first save attaches the assigned layout ID to the local draft and keeps edits made while the save was pending. Selecting another form keeps that form active when an earlier save completes.
+- A first save attaches the assigned layout ID to the draft and keeps edits made while the save was pending. Reopening Form before it finishes still shows `Saving…` and prevents a second submission. Selecting another form keeps that form active when an earlier save completes.
 - A save or rename that completes after a table switch preserves the newer table view and record selection.
 - A first form save that completes after the user leaves Form view still moves the draft to the saved layout, and Form view reopens on that layout unless the user picked another form; the form never saves twice. A discard confirmed while the save is in flight keeps the saved form's later edits where they are.
 - Undo or redo closes the inspector when it removes the selected record. A schema change that moves to another table ends an open New Record draft.
@@ -277,7 +277,7 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 | Form Studio palette | `form palette items support keyboard activation and pointer dragging` |
 | Form Studio canvas | `canvas items support keyboard selection and visible focus`, `the snap preview matches palette drops and canvas moves at the right edge`, `the form inspector accepts vertical grid values above 40` |
 | Form Studio portals | `changing the portal relation uses columns from the new child table` |
-| Form Studio save ownership | `the first form save keeps later Clients edits`, `the first form save keeps later Line Items edits`, `a delayed form save keeps the newer form selection on the same table` |
+| Form Studio save ownership | `the first form save keeps later Clients edits`, `the first form save keeps later Line Items edits`, `a delayed form save keeps the newer form selection on the same table`, `returning to Form before the first save finishes keeps one layout` |
 | Table switches during edits | `a delayed form save keeps the newer table view`, `a delayed table rename keeps the newer table and record selection` |
 | Compact window chrome | `compact windows keep chrome contained and actions reachable @compact` |
 | Compact Form/Schema guard | `compact windows keep chrome contained and actions reachable @compact` |
