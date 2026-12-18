@@ -21,12 +21,11 @@ import { FieldInput } from "./FieldInput";
 import { Icon } from "./Icons";
 
 const HEADER_HEIGHT = 28;
-// Flexible tracks can start outside the manual resize range. Allow movement
-// back toward the range without snapping to a bound on the first step.
+
+// A flexible track already wider than the manual cap must still follow the grip.
 function resizedWidth(start: number, delta: number) {
-  const min = Math.min(88, start);
-  const max = Math.max(960, start);
-  return Math.max(min, Math.min(max, start + delta));
+  const next = Math.max(Math.min(88, start), start + delta);
+  return start > 960 ? next : Math.min(960, next);
 }
 
 function columnTrack(column: Column) {

@@ -5252,12 +5252,13 @@ test.describe("workbench geometry and focus", () => {
     await expect(relation).toHaveAttribute("title", /two tables/i);
   });
 
-  test("resizing a wide flexible column never reverses direction", async ({ page }) => {
+  test("wide flexible columns resize by the requested keyboard and pointer distances", async ({ page }) => {
+    await page.setViewportSize({ width: 3440, height: 1440 });
     await page.evaluate(async () => {
       const { useStore } = await import("/src/store.ts");
       const schema = structuredClone(useStore.getState().schema!);
       const table = schema.tables.find(t => t.name === "Clients")!;
-      table.columns = table.columns.slice(0, 1);
+      table.columns = table.columns.slice(0, 2);
       useStore.setState({ schema });
     });
     const header = page.locator('.grid-head-cell[data-column="Name"]');
@@ -5265,7 +5266,7 @@ test.describe("workbench geometry and focus", () => {
     const before = await width();
     expect(before).toBeGreaterThan(960);
     await header.press("Alt+ArrowRight");
-    expect.soft(await width()).toBeGreaterThanOrEqual(before);
+    expect.soft(await width()).toBe(before + 16);
     await header.press("Alt+0");
     const grip = (await header.locator(".column-grip").boundingBox())!;
     const x = grip.x + grip.width / 2;
@@ -5273,10 +5274,22 @@ test.describe("workbench geometry and focus", () => {
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x + 15, y);
-    expect.soft(await width()).toBeGreaterThanOrEqual(before);
+    expect.soft(await width()).toBeCloseTo(before + 15, 0);
     await page.mouse.move(x - 20, y);
     await page.mouse.up();
     expect(await width()).toBeCloseTo(before - 20, 0);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await header.press("Alt+0");
+    expect(await width()).toBeLessThan(960);
+    const handle = (await header.locator(".column-grip").boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(1400, handle.y);
+    await page.mouse.up();
+    expect(await width()).toBe(960);
+    await header.press("Alt+ArrowRight");
+    expect(await width()).toBe(960);
   });
 
   test("Option and the physical zero key reset column width", async ({ page }) => {

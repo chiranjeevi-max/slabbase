@@ -24,7 +24,7 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 
 ### Changed
 
-- Resize grid columns by dragging or using the keyboard. Wide columns keep their width when they reach the manual resize limit. Find linked records by title or exact ID.
+- Resize grid columns by dragging or using the keyboard. Columns that start wider than 960px can still grow or shrink. Find linked records by title or exact ID.
 - New record drafts survive navigation within a workspace. Returning to a pending draft prevents duplicate submissions. Escape cancels text edits, and delayed saves preserve newer typing.
 - The inspector reserves space for save confirmations and briefly highlights changed calculations.
 - Form Studio adds a collapsible palette, keyboard movement, draft Undo and Redo, and a read-only preview with record data. Dimensions update while resizing. Escape cancels the resize.
