@@ -255,7 +255,9 @@ export function recordActions({
       if (undo.status === "rejected" || info.status === "rejected") {
         notify("error", `Record #${record.id} created in ${table}. Couldn’t refresh workspace details.`);
       } else {
-        notify("success", "Record created");
+        const visible = latest.view === "table" && latest.inspectorOpen
+          && latest.activeTable === table && latest.selectedId === record.id;
+        notify("success", visible ? "Record created" : `Record #${record.id} created in ${table}.`);
       }
       return true;
     },

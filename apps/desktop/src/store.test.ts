@@ -226,6 +226,39 @@ describe("workspace readiness", () => {
     expect(useStore.getState().toast?.tone).toBe("error");
   });
 
+  it.each(["success", "failure"])("waits for a replacement Open to settle with %s", async (outcome) => {
+    const table = { name: "Orders", id: "orders", created_at: 1, columns: [] };
+    const first = deferred<WorkspaceInfoDto>();
+    const next = deferred<WorkspaceInfoDto>();
+    const started = deferred<void>();
+    vi.mocked(api.createTable).mockResolvedValueOnce(table);
+    vi.mocked(api.openWorkspace).mockImplementationOnce(() => {
+      started.resolve();
+      return first.promise;
+    }).mockReturnValueOnce(next.promise);
+    const replacement = { ...info, path: "Other.slab" };
+    const tables = outcome === "failure" ? [table] : [];
+    vi.mocked(api.getSchema).mockResolvedValueOnce({ tables, layouts: [], relations: [] });
+    vi.mocked(api.workspaceInfo).mockResolvedValueOnce(info);
+    useStore.setState({ info, activeTable: table.name });
+    const creating = useStore.getState().createTable({ name: table.name, columns: [] });
+    const earlier = useStore.getState().openWorkspace("Missing.slab");
+    await started.promise;
+    // Start the next Open in a separate event, after the write has observed the first.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const later = useStore.getState().openWorkspace(replacement.path);
+    first.reject(new Error("Unavailable"));
+    await earlier;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(api.getSchema).not.toHaveBeenCalled();
+    if (outcome === "failure") next.reject(new Error("Still unavailable"));
+    else next.resolve(replacement);
+    expect(await later).toBe(outcome === "success");
+    expect(await creating).toBe(outcome === "failure");
+    expect(useStore.getState().schema?.tables).toEqual(tables);
+    expect(api.getSchema).toHaveBeenCalledTimes(1);
+  });
+
   it("does not send a table draft to storage during a workspace switch", async () => {
     const replacement = deferred<WorkspaceInfoDto>();
     vi.mocked(api.openWorkspace).mockReturnValueOnce(replacement.promise);

@@ -102,8 +102,12 @@ export function schemaActions({
         const table = await write.finally(() => requests.tableWrites.delete(write));
         // A failed open leaves this workspace active. Refresh its committed
         // table without replacing the error that explains why Open failed.
-        const switching = requests.latestSwitch;
-        if (switching) await Promise.allSettled([switching]);
+        let switching = requests.latestSwitch;
+        while (switching) {
+          await Promise.allSettled([switching]);
+          if (!requests.latestSwitch || requests.latestSwitch === switching) break;
+          switching = requests.latestSwitch;
+        }
         if (!isCurrent()) return false;
         await refreshMeta();
         if (!isCurrent()) return false;

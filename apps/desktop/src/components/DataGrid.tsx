@@ -21,6 +21,14 @@ import { FieldInput } from "./FieldInput";
 import { Icon } from "./Icons";
 
 const HEADER_HEIGHT = 28;
+// Flexible tracks can start outside the manual resize range. Allow movement
+// back toward the range without snapping to a bound on the first step.
+function resizedWidth(start: number, delta: number) {
+  const min = Math.min(88, start);
+  const max = Math.max(960, start);
+  return Math.max(min, Math.min(max, start + delta));
+}
+
 function columnTrack(column: Column) {
   if (isLongField(column)) return "minmax(228px, 1.6fr)";
   if (column.ty.kind === "integer" || column.ty.kind === "boolean") return "minmax(96px, 0.6fr)";
@@ -701,7 +709,7 @@ function GridHeader({
               event.preventDefault();
               event.stopPropagation();
               const delta = event.key === "ArrowRight" ? 16 : -16;
-              resize(column.id, reset ? 0 : Math.max(88, Math.min(960, event.currentTarget.offsetWidth + delta)));
+              resize(column.id, reset ? 0 : resizedWidth(event.currentTarget.offsetWidth, delta));
             }}
             title={`Sort by ${column.name} · ${kindLabel(column)}`}
           >
@@ -721,7 +729,7 @@ function GridHeader({
               onPointerMove={(event) => {
                 const start = drag.current;
                 if (!start || start.id !== event.pointerId) return;
-                resize(column.id, Math.max(88, Math.min(960, start.width + (event.clientX - start.x) / start.zoom)));
+                resize(column.id, resizedWidth(start.width, (event.clientX - start.x) / start.zoom));
               }}
               onLostPointerCapture={() => { drag.current = null; }}
               onClick={(event) => event.stopPropagation()}

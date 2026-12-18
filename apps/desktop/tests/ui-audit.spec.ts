@@ -5050,6 +5050,36 @@ test.describe("record and form continuity", () => {
     });
   }
 
+  test("Form Studio's inspector cannot hide a background record confirmation", async ({ page }) => {
+    const create = await draft(page);
+    const write = await pauseFixtureCall(page, "insertRow");
+    await create.click();
+    await write.started();
+    await page.getByRole("tab", { name: "Form" }).click();
+    await write.release();
+    await expect(page.getByTestId("toast")).toContainText(/Record #\d+ created in Clients/);
+  });
+
+  test("a background insert identifies the row after a failed page refresh", async ({ page }) => {
+    const create = await draft(page);
+    const write = await pauseFixtureCall(page, "insertRow");
+    await create.click();
+    await write.started();
+    await selectTable(page, "Invoices");
+    await expect(page.getByTestId("grid-row").first()).toBeVisible();
+    await page.evaluate(async () => {
+      const { api, SlabError } = await import("/src/api.ts");
+      const pageRows = api.pageRows;
+      api.pageRows = async () => {
+        api.pageRows = pageRows;
+        throw new SlabError("SLAB_E_IO", "Refresh failed");
+      };
+    });
+    await write.release();
+    await expect(page.locator(".grid-error-bar")).toContainText("Refresh failed");
+    await expect(page.getByTestId("toast")).toContainText(/Record #\d+ created in Clients/);
+  });
+
   test("reselecting a table resumes its hidden draft", async ({ page }) => {
     await draft(page);
     await page.evaluate(async () => {
@@ -5220,6 +5250,33 @@ test.describe("workbench geometry and focus", () => {
     const relation = page.getByRole("tab", { name: "New Relation" });
     await expect(relation).toBeDisabled();
     await expect(relation).toHaveAttribute("title", /two tables/i);
+  });
+
+  test("resizing a wide flexible column never reverses direction", async ({ page }) => {
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = structuredClone(useStore.getState().schema!);
+      const table = schema.tables.find(t => t.name === "Clients")!;
+      table.columns = table.columns.slice(0, 1);
+      useStore.setState({ schema });
+    });
+    const header = page.locator('.grid-head-cell[data-column="Name"]');
+    const width = () => header.evaluate(el => el.offsetWidth);
+    const before = await width();
+    expect(before).toBeGreaterThan(960);
+    await header.press("Alt+ArrowRight");
+    expect.soft(await width()).toBeGreaterThanOrEqual(before);
+    await header.press("Alt+0");
+    const grip = (await header.locator(".column-grip").boundingBox())!;
+    const x = grip.x + grip.width / 2;
+    const y = grip.y + grip.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 15, y);
+    expect.soft(await width()).toBeGreaterThanOrEqual(before);
+    await page.mouse.move(x - 20, y);
+    await page.mouse.up();
+    expect(await width()).toBeCloseTo(before - 20, 0);
   });
 
   test("Option and the physical zero key reset column width", async ({ page }) => {
