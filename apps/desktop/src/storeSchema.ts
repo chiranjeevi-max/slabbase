@@ -2,7 +2,7 @@ import type { StoreApi } from "zustand";
 import { api } from "./api";
 import type { RowView } from "./rowView";
 import { stepFormHistory } from "./storeForms";
-import { layoutFor } from "./storeWorkspace";
+import { layoutFor, type WorkspaceRequests } from "./storeWorkspace";
 import type { AppStore } from "./storeTypes";
 
 export function schemaActions({
@@ -11,12 +11,14 @@ export function schemaActions({
   notify,
   notifyError,
   rows,
+  requests,
 }: {
   set: StoreApi<AppStore>["setState"];
   get: StoreApi<AppStore>["getState"];
   notify: AppStore["notify"];
   notifyError: (error: unknown) => void;
   rows: RowView;
+  requests: WorkspaceRequests;
 }): Pick<AppStore,
   | "undo"
   | "redo"
@@ -91,16 +93,23 @@ export function schemaActions({
     redo: () => applyHistory("redo"),
 
     createTable: async (draft) => {
+      if (get().busy) return false;
       const workspace = get().workspaceGeneration;
-      const isCurrent = () => workspace === get().workspaceGeneration;
+      const isCurrent = () => !get().busy && workspace === get().workspaceGeneration;
       try {
-        const table = await api.createTable(draft);
+        const write = api.createTable(draft);
+        requests.tableWrites.add(write);
+        const table = await write.finally(() => requests.tableWrites.delete(write));
+        // A failed open leaves this workspace active. Refresh its committed
+        // table without replacing the error that explains why Open failed.
+        const switching = requests.latestSwitch;
+        if (switching) await Promise.allSettled([switching]);
         if (!isCurrent()) return false;
         await refreshMeta();
         if (!isCurrent()) return false;
         await get().selectTable(table.name);
         if (!isCurrent()) return false;
-        notify("success", `Table ${table.name} created`);
+        if (!switching) notify("success", `Table ${table.name} created`);
         return true;
       } catch (error) {
         if (isCurrent()) notifyError(error);

@@ -77,18 +77,25 @@ export const EMPTY_WORKSPACE = {
   view: "table",
 } satisfies Partial<AppStore>;
 
+export interface WorkspaceRequests {
+  latestSwitch: Promise<WorkspaceInfoDto | null> | null;
+  tableWrites: Set<Promise<unknown>>;
+}
+
 export function workspaceActions({
   set,
   get,
   notify,
   notifyError,
   rows,
+  requests,
 }: {
   set: StoreApi<AppStore>["setState"];
   get: StoreApi<AppStore>["getState"];
   notify: AppStore["notify"];
   notifyError: (error: unknown) => void;
   rows: RowView;
+  requests: WorkspaceRequests;
 }): Pick<AppStore,
   | "initialize"
   | "openWorkspace"
@@ -118,44 +125,46 @@ export function workspaceActions({
 
   // The shell switches one shared database. Order the switches themselves,
   // but let a newer one supersede metadata and page reads from the last one.
-  let latestSwitch: Promise<WorkspaceInfoDto | null> | null = null;
-
   const loadWorkspace = async (
     load: () => Promise<WorkspaceInfoDto | null>,
     success?: string,
     openedPath?: string,
   ): Promise<boolean> => {
-    const request = latestSwitch ? latestSwitch.then(load, load) : load();
-    latestSwitch = request;
+    // Native workers can acquire the lifecycle lock in either order. Wait for
+    // submitted table writes before dispatching a switch, even if a write fails.
+    const { tableWrites } = requests;
+    const previous = requests.latestSwitch ?? (tableWrites.size ? Promise.allSettled(tableWrites) : null);
+    const request = previous ? previous.then(load, load) : load();
+    requests.latestSwitch = request;
     set({ busy: true });
     try {
       const info = await request;
       // A rejected open leaves the current workspace intact. Once storage
       // switches files, its previous schema and drafts no longer apply.
       resetWorkspace(info !== null);
-      if (latestSwitch !== request || !info) return false;
+      if (requests.latestSwitch !== request || !info) return false;
 
       const [schema, undoState] = await Promise.all([api.getSchema(), api.undoState()]);
-      if (latestSwitch !== request) return false;
+      if (requests.latestSwitch !== request) return false;
       set({ info, schema, undoState, booting: false });
       // Reconcile selects the table synchronously, before the first page arrives.
       const loading = rows.reconcile();
       set({ activeLayoutId: layoutFor(schema, get().activeTable)?.id ?? null });
       await loading;
-      if (latestSwitch !== request) return false;
+      if (requests.latestSwitch !== request) return false;
       if (success) {
         if (info.path) rememberRecent(info.path);
         notify("success", success);
       }
       return true;
     } catch (error) {
-      if (latestSwitch !== request) return false;
+      if (requests.latestSwitch !== request) return false;
       if (openedPath) forgetRecent(openedPath);
       notifyError(error);
       return false;
     } finally {
-      if (latestSwitch === request) {
-        latestSwitch = null;
+      if (requests.latestSwitch === request) {
+        requests.latestSwitch = null;
         set({ booting: false, busy: false });
       }
     }

@@ -73,12 +73,13 @@ export const useStore = create<AppStore>((set, get) => {
   };
 
   const rows = createRowView(get, set, (query) => api.pageRows(query));
+  const requests = { tableWrites: new Set<Promise<unknown>>(), latestSwitch: null };
 
   return {
     ...recordActions({ set, get, notify, notifyError, inspectorRequest, rows }),
     ...formActions({ set, get, notify, notifyError }),
-    ...schemaActions({ set, get, notify, notifyError, rows }),
-    ...workspaceActions({ set, get, notify, notifyError, rows }),
+    ...schemaActions({ set, get, notify, notifyError, rows, requests }),
+    ...workspaceActions({ set, get, notify, notifyError, rows, requests }),
     ...EMPTY_WORKSPACE,
     ...EMPTY_ROW_VIEW,
     workspaceGeneration: 0,

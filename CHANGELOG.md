@@ -30,7 +30,7 @@ All notable changes to SlabBase are documented here. The format follows [Keep a 
 - Form Studio adds a collapsible palette, keyboard movement, draft Undo and Redo, and a read-only preview with record data. Dimensions update while resizing. Escape cancels the resize.
 - Undo preserves individual edits made while a form saves. Preview follows record and schema changes and respects smaller portal row limits.
 - A refresh failure after record creation or import reports what was saved. PDF write errors remain visible after closing Print.
-- Switching workspaces while a table is being created keeps the new workspace’s selection intact.
+- Workspace switches wait for pending table creation so the table and its selection stay in the original workspace.
 - Pan and zoom the schema graph, fit all tables in view, or reset their positions with Arrange. Schema commands follow the selected table.
 - Import requires a fresh validation after mapping changes. Print previews follow the selected scope and the 25,000-row report limit. The status bar shows when the last integrity check ran.
 - Escape restores focus after dismissing a sheet or menu. Reduce Motion limits fades to 40 ms. Toasts stay centered as they appear and disappear.

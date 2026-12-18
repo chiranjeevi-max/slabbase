@@ -193,7 +193,52 @@ describe("workspace readiness", () => {
     vi.mocked(api.undoState).mockResolvedValue(useStore.getState().undoState);
   });
 
-  it.each(["write", "metadata", "selection"])("ignores a table creation after switching during %s", async (stage) => {
+  it.each(["success", "failure"])("waits for table write %s before replacing the writer", async (outcome) => {
+    const write = deferred<Awaited<ReturnType<typeof api.createTable>>>();
+    vi.mocked(api.createTable).mockReturnValueOnce(write.promise);
+    const next = { ...info, path: "New.slab", name: "New" };
+    vi.mocked(api.openWorkspace).mockResolvedValueOnce(next);
+    useStore.setState({ info });
+    const draft = { name: "Orders", columns: [] };
+    const creating = useStore.getState().createTable(draft);
+    const opening = useStore.getState().openWorkspace(next.path);
+    expect(api.openWorkspace).not.toHaveBeenCalled();
+    if (outcome === "failure") write.reject(new Error("Write failed"));
+    else write.resolve({ ...draft, id: "old", created_at: 1 });
+    expect(await creating).toBe(false);
+    expect(await opening).toBe(true);
+    expect(useStore.getState().info).toBe(next);
+    expect(useStore.getState().activeTable).toBeNull();
+    expect(api.getSchema).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes a committed table when the requested workspace fails to open", async () => {
+    const table = { name: "Orders", id: "orders", created_at: 1, columns: [] };
+    vi.mocked(api.createTable).mockResolvedValueOnce(table);
+    vi.mocked(api.openWorkspace).mockRejectedValueOnce(new Error("Unavailable"));
+    vi.mocked(api.getSchema).mockResolvedValueOnce({ tables: [table], layouts: [], relations: [] });
+    vi.mocked(api.workspaceInfo).mockResolvedValueOnce(info);
+    useStore.setState({ info, activeTable: table.name });
+    const creating = useStore.getState().createTable({ name: table.name, columns: [] });
+    expect(await useStore.getState().openWorkspace("Missing.slab")).toBe(false);
+    expect(await creating).toBe(true);
+    expect(useStore.getState().schema?.tables).toEqual([table]);
+    expect(useStore.getState().toast?.tone).toBe("error");
+  });
+
+  it("does not send a table draft to storage during a workspace switch", async () => {
+    const replacement = deferred<WorkspaceInfoDto>();
+    vi.mocked(api.openWorkspace).mockReturnValueOnce(replacement.promise);
+    useStore.setState({ info });
+    const opening = useStore.getState().openWorkspace("New.slab");
+    const created = await useStore.getState().createTable({ name: "Orders", columns: [] });
+    replacement.resolve({ ...info, path: "New.slab", name: "New" });
+    await opening;
+    expect(created).toBe(false);
+    expect(api.createTable).not.toHaveBeenCalled();
+  });
+
+  it.each(["metadata", "selection"])("ignores a table creation after switching during %s", async (stage) => {
     const table = { id: "old", name: "Orders", columns: [], created_at: 1 };
     const schema = { tables: [table], layouts: [], relations: [] };
     const pause = deferred<void>();
@@ -203,10 +248,7 @@ describe("workspace readiness", () => {
       started.resolve();
       await pause.promise;
     };
-    vi.mocked(api.createTable).mockImplementationOnce(async () => {
-      await waitAt("write");
-      return table;
-    });
+    vi.mocked(api.createTable).mockResolvedValueOnce(table);
     vi.mocked(api.getSchema).mockImplementationOnce(async () => {
       await waitAt("metadata");
       return schema;
