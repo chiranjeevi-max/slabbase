@@ -113,6 +113,7 @@ export function Sidebar({
               className="icon-control tiny"
               title="New table"
               aria-label="New table"
+              aria-haspopup="dialog"
               onClick={() => openSchema("table")}
             >
               <Icon name="plus" size={12} strokeWidth={1.5} />
@@ -226,6 +227,7 @@ export function Sidebar({
               type="button"
               className="source-row"
               data-testid="source-row"
+              aria-haspopup="dialog"
               onClick={() => {
                 // Keep the navigation drawer mounted beneath the audit sheet so
                 // dismissal can return focus to this exact row.
@@ -242,6 +244,7 @@ export function Sidebar({
 
       {contextMenu && (
         <ContextMenu
+          key={`${contextMenu.table}:${contextMenu.x}:${contextMenu.y}`}
           x={contextMenu.x}
           y={contextMenu.y}
           onClose={() => setContextMenu(null)}

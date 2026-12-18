@@ -4,25 +4,27 @@ SlabBase is a native Mac database and form studio for the work FileMaker has tra
 
 ![SlabBase in light mode: the Clients grid beside the record inspector and a live Client Projects portal](docs/screenshots/table-inspector-light.png)
 
+Select a client to edit contact details and project rows side by side. Drag a column edge to resize it, or double-click the edge to reset its width. When a field links to another table, search by title or enter an exact record ID.
+
 ## Visual tour
 
 ### Forms that live with the schema
 
-![Form Studio in dark mode: the Client Record drafting grid, field palette, and inspector](docs/screenshots/form-studio-dark.png)
+![Form Studio with the Name field selected on the Client Record grid and its dimensions in the inspector](docs/screenshots/form-studio-dark.png)
 
-Fields, sections, labels, and child portals are placed on a 12-column grid with 30-pixel rows; the layout is stored as validated JSON in `_slab_layouts`, and every field resolves against the live table schema.
+Place fields, sections, labels, and child portals on a 12-column grid with 30-pixel rows. Use the arrow keys to move a selection or drag a handle to resize it. Escape cancels a resize. Preview shows the form with record data before you save the layout to `_slab_layouts`.
 
 ### One model for columns and relations
 
-![Relations & Schema in light mode: the Clients column editor beside the monochrome relation graph](docs/screenshots/schema-graph-light.png)
+![Relations and Schema with the link from Projects to Invoices highlighted in the list and graph](docs/screenshots/schema-graph-light.png)
 
-The split view keeps the typed column editor and the relation graph on the same schema: each 1:N relation creates a real foreign key, a secondary index on the child column, and a line in the monochrome map.
+Hover over a relation or focus it with the keyboard to trace its path between tables. Pan and zoom to inspect a larger schema, or choose Fit to bring every table into view. Each one-to-many relation creates a foreign key and an index on the child column.
 
 ### Revisions you can read without a server
 
-![Record history in dark mode: a Phone field revision showing an empty value → +1 415 555 0144](docs/screenshots/time-travel-dark.png)
+![Record history showing the previous and current Phone values for Northlight Studio and the Restore button](docs/screenshots/time-travel-dark.png)
 
-Every write appends a field-level before/after delta to `_slab_audit_log` and chains it with BLAKE3; `Restore` replays an earlier value as a new audited write that stays undoable with `⌘Z`.
+Every write records the previous and current field values in `_slab_audit_log`. BLAKE3 links each entry to the preceding one. Restore applies an earlier value as a new audited write. Press `⌘Z` to undo it.
 
 ## Why it feels fast
 

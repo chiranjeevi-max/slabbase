@@ -1,7 +1,8 @@
 import type { StoreApi } from "zustand";
 import { api } from "./api";
 import type { RowView } from "./rowView";
-import { layoutFor } from "./storeWorkspace";
+import { stepFormHistory } from "./storeForms";
+import { layoutFor, type WorkspaceRequests } from "./storeWorkspace";
 import type { AppStore } from "./storeTypes";
 
 export function schemaActions({
@@ -10,12 +11,14 @@ export function schemaActions({
   notify,
   notifyError,
   rows,
+  requests,
 }: {
   set: StoreApi<AppStore>["setState"];
   get: StoreApi<AppStore>["getState"];
   notify: AppStore["notify"];
   notifyError: (error: unknown) => void;
   rows: RowView;
+  requests: WorkspaceRequests;
 }): Pick<AppStore,
   | "undo"
   | "redo"
@@ -30,15 +33,17 @@ export function schemaActions({
   | "toggleIndex"
   | "refreshAfterImport"
 > {
-  // Resolves true when the schema forced a Query change, which already
-  // loads its first page.
+  // Skip the caller's page reload if reconciliation already started one
+  // or the workspace changed while the reads were in flight.
   const refreshMeta = async (rename?: { oldName: string; newName: string }) => {
+    const workspace = get().workspaceGeneration;
     const [schema, info, undoState] = await Promise.all([
       api.getSchema(),
       api.workspaceInfo(),
       api.undoState(),
     ]);
     const before = get();
+    if (workspace !== before.workspaceGeneration) return true;
     set({ schema, info: info ?? before.info, undoState });
     // Reconcile applies the new Query before its first await, so the active
     // table below is already the one the schema left us with.
@@ -59,12 +64,18 @@ export function schemaActions({
   };
 
   const refreshWorkspaceData = async () => {
+    const workspace = get().workspaceGeneration;
     if (!(await refreshMeta())) await rows.refresh();
-    await get().refreshBundle();
+    if (workspace === get().workspaceGeneration) await get().refreshBundle();
   };
 
   const applyHistory = async (action: "undo" | "redo") => {
     if (get().pendingFormSaves.length) return;
+    const local = stepFormHistory(get(), action);
+    if (local) {
+      set(local);
+      return;
+    }
     try {
       const undoState = await api[action]();
       set((current) => ({ undoState, historyTick: current.historyTick + 1 }));
@@ -82,14 +93,30 @@ export function schemaActions({
     redo: () => applyHistory("redo"),
 
     createTable: async (draft) => {
+      if (get().busy) return false;
+      const workspace = get().workspaceGeneration;
+      const isCurrent = () => !get().busy && workspace === get().workspaceGeneration;
       try {
-        const table = await api.createTable(draft);
+        const write = api.createTable(draft);
+        requests.tableWrites.add(write);
+        const table = await write.finally(() => requests.tableWrites.delete(write));
+        // A failed open leaves this workspace active. Refresh its committed
+        // table without replacing the error that explains why Open failed.
+        let switching = requests.latestSwitch;
+        while (switching) {
+          await Promise.allSettled([switching]);
+          if (!requests.latestSwitch || requests.latestSwitch === switching) break;
+          switching = requests.latestSwitch;
+        }
+        if (!isCurrent()) return false;
         await refreshMeta();
+        if (!isCurrent()) return false;
         await get().selectTable(table.name);
-        notify("success", `Table ${table.name} created`);
+        if (!isCurrent()) return false;
+        if (!switching) notify("success", `Table ${table.name} created`);
         return true;
       } catch (error) {
-        notifyError(error);
+        if (isCurrent()) notifyError(error);
         return false;
       }
     },

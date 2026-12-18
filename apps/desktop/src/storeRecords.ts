@@ -36,6 +36,13 @@ export function recordActions({
 > {
   let latestBundleRequest = 0;
 
+  const clearDraft = (tableId: string | undefined) => {
+    if (!tableId) return;
+    const recordDrafts = { ...get().recordDrafts };
+    delete recordDrafts[tableId];
+    set({ recordDrafts });
+  };
+
   const loadBundle = async (table: string, id: number, token: number) => {
     const request = ++latestBundleRequest;
     const isCurrent = () => {
@@ -112,7 +119,8 @@ export function recordActions({
 
     selectRow: async (id, intent = "inspect") => {
       const state = get();
-      if (!state.activeTable || state.creating) return;
+      if (!state.activeTable || (state.creating && state.inspectorOpen)) return;
+      if (state.creating) get().closeRecord();
       if (intent === "highlight") {
         set({ selectedId: id });
         return;
@@ -133,6 +141,7 @@ export function recordActions({
       // selectTable also brings an already-active table back to Table view,
       // the only view that renders the record inspector.
       await get().selectTable(table);
+      if (get().creating) get().closeRecord();
       await get().selectRow(id);
     },
 
@@ -172,7 +181,11 @@ export function recordActions({
       });
     },
 
-    cancelCreate: () => set({ creating: false }),
+    cancelCreate: () => {
+      const state = get();
+      clearDraft(state.schema?.tables.find((item) => item.name === state.activeTable)?.id);
+      get().closeRecord();
+    },
 
     updateCell: async (table, id, column, value) => {
       try {
@@ -192,50 +205,61 @@ export function recordActions({
 
     insertRecord: async (values) => {
       const state = get();
-      if (!state.activeTable) return false;
       const table = state.activeTable;
-      const token = inspectorRequest.token;
+      const tableId = state.schema?.tables.find((item) => item.name === table)?.id;
+      if (!table || !tableId || !state.creating) return false;
+      const draft = state.recordDrafts[tableId];
+      if (draft?.saving) return false;
+
+      const submitted = { values: {}, invalid: {}, ...draft, saving: true };
+      set({ recordDrafts: { ...state.recordDrafts, [tableId]: submitted } });
+      const sameWorkspace = () => state.workspaceGeneration === get().workspaceGeneration;
+      let record;
       try {
-        const record = await api.insertRow(table, values);
-        const [undoState, info] = await Promise.all([api.undoState(), api.workspaceInfo()]);
-        if (get().activeTable !== table || token !== inspectorRequest.token) {
-          // The user moved to another table or selected another row while the
-          // insert was in flight. Commit the row, refresh what is on screen,
-          // but do not hijack the inspector.
-          set({
-            creating: false,
-            undoState,
-            info: info ?? get().info,
-            saveTick: get().saveTick + 1,
-          });
-          await rows.refresh();
-          notify("success", "Record created");
-          return true;
-        }
-        const claim = ++inspectorRequest.token;
-        set({
-          creating: false,
-          selectedId: record.id,
-          inspectorOpen: true,
-          undoState,
-          info: info ?? get().info,
-          saveTick: get().saveTick + 1,
-        });
-        await rows.refresh();
-        if (
-          claim !== inspectorRequest.token ||
-          get().activeTable !== table ||
-          get().selectedId !== record.id
-        ) {
-          return true;
-        }
-        set({ bundle: { record, portals: {} }, bundleTable: table });
-        notify("success", "Record created");
-        return true;
+        record = await api.insertRow(table, values);
       } catch (error) {
+        if (!sameWorkspace()) return false;
+        const { recordDrafts } = get();
+        if (recordDrafts[tableId] === submitted) {
+          set({ recordDrafts: { ...recordDrafts, [tableId]: { ...submitted, saving: false } } });
+        }
         notifyError(error);
         return false;
       }
+      if (!sameWorkspace()) return true;
+
+      // The insert committed. A failed refresh must never invite a second insert.
+      const current = get();
+      const recordDrafts = { ...current.recordDrafts };
+      const ownsDraft = recordDrafts[tableId] === submitted;
+      if (ownsDraft) delete recordDrafts[tableId];
+      const show = ownsDraft && current.activeTable === table && current.creating;
+      if (show) inspectorRequest.token++;
+      set({
+        recordDrafts,
+        saveTick: current.saveTick + 1,
+        ...(show && {
+          creating: false,
+          selectedId: record.id,
+          bundle: { record, portals: {} },
+          bundleTable: table,
+        }),
+      });
+
+      const [undo, info] = await Promise.allSettled([api.undoState(), api.workspaceInfo(), rows.refresh()]);
+      if (!sameWorkspace()) return true;
+      // A newer write may already have published its metadata during the page read.
+      const latest = get();
+      if (undo.status === "fulfilled" && latest.undoState === current.undoState) set({ undoState: undo.value });
+      if (info.status === "fulfilled" && info.value && latest.info === current.info) set({ info: info.value });
+      if (undo.status === "rejected" || info.status === "rejected") {
+        notify("error", `Record #${record.id} created in ${table}. Couldn’t refresh workspace details.`);
+      } else {
+        const visible = latest.view === "table" && latest.inspectorOpen
+          && latest.activeTable === table && latest.selectedId === record.id;
+        notify("success", visible ? "Record created" : `Record #${record.id} created in ${table}.`);
+      }
+      return true;
     },
 
     deleteRecord: async (id) => {

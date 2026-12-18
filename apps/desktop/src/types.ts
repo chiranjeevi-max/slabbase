@@ -53,9 +53,21 @@ export function cellText(value: Value | null | undefined): string {
   return "";
 }
 
+export function isNumericValue(value: Value | undefined | null): boolean {
+  return !isNull(value) && ("Integer" in value || "Decimal" in value || "Currency" in value);
+}
+
 export function isNumericColumn(column: Column): boolean {
   const kind = column.ty.kind;
   return kind === "integer" || kind === "decimal" || kind === "currency";
+}
+
+export function portalColumns(child: Table | undefined, names: string[]): Column[] {
+  if (!child) return [];
+  if (!names.length) return child.columns.filter((column) => !isComputedColumn(column));
+  return names
+    .map((name) => child.columns.find((column) => column.name === name))
+    .filter((column): column is Column => column !== undefined);
 }
 
 export function isComputedColumn(column: Column): boolean {
@@ -163,7 +175,8 @@ export function parseInput(column: Column, raw: string): Value | null {
       return { Select: trimmed };
     case "integer": {
       if (trimmed.trim() === "") return "Null";
-      const value = Number.parseInt(trimmed, 10);
+      if (!/^[+-]?\d+$/.test(trimmed.trim())) return null;
+      const value = Number(trimmed);
       if (!Number.isFinite(value) || !Number.isSafeInteger(value)) return null;
       return { Integer: value };
     }
@@ -213,6 +226,13 @@ export function inputText(column: Column, value: Value | null | undefined): stri
     default:
       return valueText(value);
   }
+}
+
+export function titleColumn(table: Table) {
+  const stored = table.columns.filter((column) => !isComputedColumn(column));
+  return ["number", "name", "title", "description"]
+    .map((name) => stored.find((column) => column.name.toLowerCase() === name))
+    .find(Boolean) ?? stored.find((column) => column.ty.kind === "text");
 }
 
 export function recordTitle(table: Table | undefined, record: SlabRecord): string {

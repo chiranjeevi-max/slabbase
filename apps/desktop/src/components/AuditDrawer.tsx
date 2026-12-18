@@ -13,20 +13,23 @@ export function AuditDrawer() {
   const undoState = useUndoState();
   const close = useStore((state) => state.closeAudit);
   const drawerRef = useRef<HTMLElement>(null);
-  const presence = usePresence(open, 110);
+  const presence = usePresence(open, drawerRef);
   useFocusTrap(open, drawerRef, presence.mounted);
 
   if (!presence.mounted) return null;
 
   return (
     <div
-      className={`drawer-backdrop ${presence.closing ? "is-closing" : ""}`}
+      className={`drawer-backdrop ${presence.className}`}
+      inert={presence.closing}
       onMouseDown={close}
     >
       <aside
         ref={drawerRef}
         className={`drawer audit-drawer ${presence.className}`}
         onMouseDown={(event) => event.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
         aria-label="Audit log"
         data-testid="audit-drawer"
         tabIndex={-1}
@@ -52,7 +55,8 @@ export function AuditDrawer() {
             disabled={!undoState.can_undo}
             onClick={() => void useStore.getState().undo()}
           >
-            <Icon name="undo" size={14} /> Undo
+            <Icon name="undo" size={14} />
+            <span title={undoState.undo_label ?? undefined}>Undo {undoState.undo_label}</span>
           </button>
           <button
             type="button"
@@ -60,7 +64,8 @@ export function AuditDrawer() {
             disabled={!undoState.can_redo}
             onClick={() => void useStore.getState().redo()}
           >
-            <Icon name="redo" size={14} /> Redo
+            <Icon name="redo" size={14} />
+            <span title={undoState.redo_label ?? undefined}>Redo {undoState.redo_label}</span>
           </button>
           <span className="muted">{undoState.depth} undoable</span>
         </div>

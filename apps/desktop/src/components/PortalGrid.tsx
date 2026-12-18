@@ -3,7 +3,7 @@ import type { Column, Cursor, Record as SlabRecord, Value } from "../bindings";
 import { DENSITY_ROW_HEIGHT } from "../appearance";
 import { api, frameRecords, isCancelledError } from "../api";
 import { useStore } from "../store";
-import { columnTypeGlyph, isComputedColumn } from "../types";
+import { columnTypeGlyph, isComputedColumn, isNumericColumn, isNumericValue, portalColumns } from "../types";
 import { confirmDestructive } from "../native";
 import { fallbackValue } from "./DraftFields";
 import { FieldInput } from "./FieldInput";
@@ -25,20 +25,23 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
   const child = schema?.tables.find((candidate) => candidate.name === relation?.child_table);
   const { rows, setRows, total, setTotal, hasMore, loading, scrollTop, setScrollTop, error, loadMore, reload } =
     usePortalPages(relation?.name, child?.name, parentId, historyTick);
-  const [pulse, setPulse] = useState<string | null>(null);
   const density = useStore((state) => state.appearance.density);
   const rowHeight = DENSITY_ROW_HEIGHT[density];
 
-  const visible: Column[] =
-    !child
-      ? []
-      : columns.length > 0
-        ? columns
-            .map((name) => child.columns.find((column) => column.name === name))
-            .filter((column): column is Column => column !== undefined)
-        : child.columns.filter((column) => !isComputedColumn(column));
+  const visible = portalColumns(child, columns);
 
   if (!relation || !child) return null;
+
+  // Computed types have no declared result type. Sample the rendered rows
+  // using the same value predicate as FieldInput.
+  const headerClass = (column: Column) => {
+    if (!isComputedColumn(column)) return isNumericColumn(column) ? "numeric" : "";
+    for (let i = start; i < end; i++) {
+      const value = rows[i]?.values[column.name];
+      if (value != null && value !== "Null") return isNumericValue(value) ? "computed numeric" : "computed";
+    }
+    return "computed";
+  };
 
   const update = async (rowId: number, column: Column, value: Value) => {
     const record = await useStore
@@ -46,11 +49,6 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
       .updatePortalRow(child.name, rowId, column.name, value);
     if (!record) return false;
     setRows((current) => current.map((row) => (row.id === rowId ? record : row)));
-    const pulseKey = `${rowId}:${column.name}`;
-    setPulse(pulseKey);
-    window.setTimeout(() => {
-      setPulse((current) => (current === pulseKey ? null : current));
-    }, 460);
     return true;
   };
 
@@ -106,7 +104,7 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
           data-testid="portal-grid-head"
         >
           {visible.map((column) => (
-            <span key={column.name} className={isComputedColumn(column) ? "computed" : ""}>
+            <span key={column.name} className={headerClass(column)}>
               <span className="type-glyph">{columnTypeGlyph(column.ty)}</span>
               <span className="portal-column-name">{column.name}</span>
             </span>
@@ -137,7 +135,6 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
                       compact
                       column={column}
                       value={row.values[column.name] ?? "Null"}
-                      pulse={pulse === `${row.id}:${column.name}`}
                       onCommit={(value) => update(row.id, column, value)}
                     />
                   </div>

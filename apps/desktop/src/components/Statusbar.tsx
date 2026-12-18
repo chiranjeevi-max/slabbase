@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { rowTotal, useStore } from "../store";
+import { usePresence } from "../presence";
 import { formatTimestamp } from "../types";
 import { Icon } from "./Icons";
 
@@ -14,6 +15,8 @@ export function Statusbar() {
   const dismissIndexHint = useStore((state) => state.dismissIndexHint);
 
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const details = usePresence(detailsOpen);
+  const trigger = useRef<HTMLButtonElement>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -21,11 +24,27 @@ export function Statusbar() {
     const close = (event: MouseEvent) => {
       if (!anchorRef.current?.contains(event.target as Node)) setDetailsOpen(false);
     };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const state = useStore.getState();
+      if (state.appearanceOpen || state.paletteOpen || state.schemaOpen || state.importOpen || state.printOpen || state.auditOpen) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDetailsOpen(false);
+      trigger.current?.focus();
+    };
+    window.addEventListener("keydown", escape, true);
     window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", escape, true);
+    };
   }, [detailsOpen]);
 
-  const healthy = integrity === "ok";
+  const status = integrity === "checking" ? "Checking…" :
+    integrity === "failed" ? "Retry Check" : !report ? "Check Integrity" :
+    integrity === "ok" ? "Integrity OK" : "Integrity issue";
+  const tone = !report ? "" : integrity === "ok" ? "ok" : "warn";
 
   return (
     <footer className="statusbar" data-testid="status-bar" aria-label="Status">
@@ -55,28 +74,34 @@ export function Statusbar() {
         <div className="status-anchor" ref={anchorRef}>
           <button
             type="button"
+            ref={trigger}
+            aria-haspopup="dialog"
+            aria-expanded={detailsOpen}
             className="integrity-button"
             onClick={() => {
+              if (integrity === "checking") return;
               if (report) setDetailsOpen((open) => !open);
               else
                 void checkIntegrity().then(() => {
                   if (useStore.getState().integrityReport) setDetailsOpen(true);
                 });
             }}
-            title="Run SQLite integrity check"
+            aria-label={status}
+            aria-disabled={integrity === "checking"}
+            title={checkedAt ? "Last checked " + formatTimestamp(checkedAt) : "Run SQLite integrity check"}
           >
-            <span className={`status-dot ${healthy ? "ok" : "warn"}`} />
-            {healthy ? "Integrity OK" : "Integrity issue"}
+            <span className={`status-dot ${tone}`} />
+            <span role="status">{status}</span>
           </button>
-          {detailsOpen && (
-            <div className="integrity-popover" role="dialog" aria-label="Integrity details">
+          {details.mounted && (
+            <div ref={details.ref} className={`integrity-popover ${details.className}`} inert={details.closing} role="dialog" aria-label="Integrity details">
               <div className="integrity-popover-head">
                 <span>Integrity</span>
                 <button
                   type="button"
                   className="icon-control tiny"
                   aria-label="Close"
-                  onClick={() => setDetailsOpen(false)}
+                  onClick={() => { setDetailsOpen(false); trigger.current?.focus(); }}
                 >
                   <Icon name="x" size={11} />
                 </button>
@@ -122,9 +147,10 @@ export function Statusbar() {
               <button
                 type="button"
                 className="button"
+                disabled={integrity === "checking"}
                 onClick={() => void checkIntegrity()}
               >
-                Run Again
+                {integrity === "checking" ? "Checking…" : "Run Again"}
               </button>
             </div>
           )}

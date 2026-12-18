@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { RelationField, useParent } from "./RelationField";
 import type { Column, Value } from "../bindings";
 import {
   columnTypeLabel,
@@ -50,15 +51,20 @@ export interface DraftFieldProps {
   column: Column;
   value: Value | null;
   onChange: (value: Value) => void;
+  invalidText?: string;
+  onInvalid: (text: string | null) => void;
 }
 
-export function DraftField({ column, value, onChange }: DraftFieldProps) {
+export function DraftField({ column, value, onChange, invalidText, onInvalid }: DraftFieldProps) {
   const [text, setText] = useState(() => textFor(column, value));
 
   useEffect(() => {
     setText(textFor(column, value));
   }, [column, value]);
 
+  const parent = useParent(column);
+  if (parent) return <RelationField table={parent} column={column} value={value}
+    onCommit={onChange} onInvalid={onInvalid} invalidText={invalidText} />;
   if (isComputedColumn(column)) return null;
   if (column.ty.kind === "boolean") {
     const checked =
@@ -108,19 +114,22 @@ export function DraftField({ column, value, onChange }: DraftFieldProps) {
           setText(next);
           const parsed = parseInput(column, next);
           if (parsed !== null) onChange(parsed);
+          else onInvalid(next);
         }}
         onBlur={() => setText(textFor(column, value))}
       />
     );
   }
-  const type = column.ty.kind === "date" ? "date" : column.ty.kind === "integer" ? "number" : "text";
+  const type = column.ty.kind === "date" ? "date" : "text";
   return (
     <span className={`field-shell ${column.ty.kind === "currency" ? "has-suffix" : ""}`}>
       <input
         className={`field-input ${isNumericColumn(column) ? "numeric" : ""}`}
         type={type}
         inputMode={isNumericColumn(column) ? "decimal" : undefined}
-        value={text}
+        value={invalidText ?? text}
+        aria-invalid={invalidText !== undefined}
+        dir="auto"
         aria-label={column.name}
         placeholder={column.ty.kind === "timestamp" ? "YYYY-MM-DDTHH:MM:SSZ" : undefined}
         onChange={(event) => {
@@ -128,9 +137,11 @@ export function DraftField({ column, value, onChange }: DraftFieldProps) {
           setText(next);
           const parsed = parseInput(column, next);
           if (parsed !== null) onChange(parsed);
+          else onInvalid(next);
         }}
         onBlur={() => setText(textFor(column, value))}
       />
+      {invalidText !== undefined && <small role="alert">Enter a whole number.</small>}
       {column.ty.kind === "currency" && (
         <span className="field-suffix">{currencyFor(column)}</span>
       )}
@@ -139,10 +150,11 @@ export function DraftField({ column, value, onChange }: DraftFieldProps) {
 }
 
 export function DraftFieldLabel({ column }: { column: Column }) {
+  const parent = useParent(column);
   return (
     <span className="field-label">
       {column.name}
-      <span className="field-type">{columnTypeLabel(column.ty)}</span>
+      <span className="field-type">{parent ? "Linked record" : columnTypeLabel(column.ty)}</span>
     </span>
   );
 }

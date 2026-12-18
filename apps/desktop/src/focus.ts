@@ -38,7 +38,23 @@ export function useFocusTrap(
     const node = ref.current;
     if (!node) return;
 
+    // Inert releases keyboard focus immediately. Let the last field's ring
+    // fade with the sheet, even when focus has already returned to the opener.
+    let lastField: HTMLElement | null = null;
+    const rememberField = () => {
+      lastField?.removeAttribute("data-sheet-focus");
+      const field = document.activeElement;
+      lastField = field instanceof HTMLElement && node.contains(field)
+        && field.matches('.select, .field-input, input[type="checkbox"]:focus-visible')
+        ? field : null;
+      lastField?.setAttribute("data-sheet-focus", "");
+    };
+    node.querySelector("[data-sheet-focus]")?.removeAttribute("data-sheet-focus");
+    node.addEventListener("focusin", rememberField);
+    rememberField();
+
     const timer = window.requestAnimationFrame(() => {
+      if (node.contains(document.activeElement)) return;
       const preferred = node.querySelector<HTMLElement>(
         "[autofocus], [data-autofocus], input:not([type='hidden']), textarea, select",
       );
@@ -67,6 +83,7 @@ export function useFocusTrap(
 
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
+      node.removeEventListener("focusin", rememberField);
       window.cancelAnimationFrame(timer);
       document.removeEventListener("keydown", onKeyDown, true);
     };

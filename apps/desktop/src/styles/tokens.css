@@ -7,9 +7,13 @@
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --motion-sheet-in: 160ms;
-  --motion-sheet-out: 110ms;
+  --motion-exit: 110ms;
+  --motion-sheet-out: var(--motion-exit);
   --motion-popover-in: 120ms;
-  --motion-popover-out: 110ms;
+  --motion-popover-out: var(--motion-exit);
+  --motion-feedback: 120ms;
+  --motion-detail: 100ms;
+  --motion-calculation: 240ms;
   --motion-reduced: 40ms;
 
   /* Spatial rhythm: 4px base, 8px grouping. */

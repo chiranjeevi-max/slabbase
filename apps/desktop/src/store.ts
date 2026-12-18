@@ -1,7 +1,7 @@
 import { EMPTY_WORKSPACE, firstEditableColumn, layoutFor, workspaceActions } from "./storeWorkspace";
 import { schemaActions } from "./storeSchema";
 import { recordActions } from "./storeRecords";
-import { formActions } from "./storeForms";
+import { formActions, formHistory } from "./storeForms";
 import { create } from "zustand";
 import { api, SlabError } from "./api";
 import { createRowView, EMPTY_ROW_VIEW, pageQuery } from "./rowView";
@@ -73,12 +73,13 @@ export const useStore = create<AppStore>((set, get) => {
   };
 
   const rows = createRowView(get, set, (query) => api.pageRows(query));
+  const requests = { tableWrites: new Set<Promise<unknown>>(), latestSwitch: null };
 
   return {
     ...recordActions({ set, get, notify, notifyError, inspectorRequest, rows }),
     ...formActions({ set, get, notify, notifyError }),
-    ...schemaActions({ set, get, notify, notifyError, rows }),
-    ...workspaceActions({ set, get, notify, notifyError, rows }),
+    ...schemaActions({ set, get, notify, notifyError, rows, requests }),
+    ...workspaceActions({ set, get, notify, notifyError, rows, requests }),
     ...EMPTY_WORKSPACE,
     ...EMPTY_ROW_VIEW,
     workspaceGeneration: 0,
@@ -117,15 +118,18 @@ export const useStore = create<AppStore>((set, get) => {
 
     selectTable: async (table) => {
       const state = get();
+      const target = state.schema?.tables.find((item) => item.name === table);
+      const resume = target && state.recordDrafts[target.id];
       if (state.activeTable === table) {
-        // Choosing the open table from Form or Schema view still means "show
-        // its records"; keep the grid state and only switch the view.
-        if (state.view !== "table") get().setView("table");
+        if (resume && state.selectedId === null) get().beginCreate();
+        else if (state.view !== "table") get().setView("table");
         return;
       }
       get().closeRecord();
       set({ activeLayoutId: layoutFor(state.schema, table)?.id ?? null, view: "table" });
-      await rows.changeQuery({ activeTable: table });
+      const loading = rows.changeQuery({ activeTable: table });
+      if (resume) get().beginCreate();
+      await loading;
     },
 
     selectLayout: (id) => {
@@ -208,7 +212,14 @@ export const useStore = create<AppStore>((set, get) => {
 export function useUndoState(): UndoState {
   const undo = useStore((state) => state.undoState);
   const saving = useStore((state) => state.pendingFormSaves.length > 0);
-  return saving ? { ...undo, can_undo: false, can_redo: false } : undo;
+  const draft = useStore(formHistory);
+  if (saving) return { ...undo, can_undo: false, can_redo: false };
+  if (!draft) return undo;
+  const depth = draft.past?.length ?? 0;
+  return {
+    depth, can_undo: depth > 0, can_redo: Boolean(draft.future?.length),
+    undo_label: "form edit", redo_label: "form edit",
+  };
 }
 
 if (typeof window !== "undefined") {

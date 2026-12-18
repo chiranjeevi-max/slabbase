@@ -71,7 +71,7 @@ export function SchemaDialog() {
   }, [open, initialTab, activeTable, schema, targetTable]);
 
   const modalRef = useRef<HTMLDivElement>(null);
-  const presence = usePresence(open, 110);
+  const presence = usePresence(open, modalRef);
   useFocusTrap(open, modalRef, presence.mounted);
 
   if (!presence.mounted) return null;
@@ -111,7 +111,7 @@ export function SchemaDialog() {
   };
 
   const submitRelation = async () => {
-    if (!parentTable || !childTable || !childColumn) return;
+    if (!parentTable || !childTable || parentTable === childTable || !childColumn) return;
     const draft: RelationDraft = {
       name: relationName.trim() || `${parentTable} ${childTable}`,
       parent_table: parentTable,
@@ -130,7 +130,8 @@ export function SchemaDialog() {
 
   return (
     <div
-      className={`modal-backdrop ${presence.closing ? "is-closing" : ""}`}
+      className={`modal-backdrop ${presence.className}`}
+      inert={presence.closing}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) setOpen(false);
       }}
@@ -192,6 +193,11 @@ export function SchemaDialog() {
               onDelete={onDelete}
               setOnDelete={setOnDelete}
               integerColumns={integerColumns}
+              addInteger={() => {
+                setColumnTable(childTable);
+                setColumnForm({ ...blankColumn(), kind: "integer" });
+                setTab("column");
+              }}
               busy={busy}
               setOpen={setOpen}
               submitRelation={submitRelation}
@@ -212,6 +218,7 @@ function SchemaDialogHeader({
   setTab: (tab: Tab) => void;
   setOpen: (open: boolean) => void;
 }) {
+  const count = useStore((state) => state.schema?.tables.length ?? 0);
   return (
     <>
       <header className="modal-header">
@@ -241,6 +248,9 @@ function SchemaDialogHeader({
             role="tab"
             aria-selected={tab === value}
             key={value}
+            disabled={value === "relation" ? count < 2 : value === "column" && !count}
+            title={value === "relation" && count < 2 ? "Relations require two tables"
+              : value === "column" && !count ? "Create a table first" : undefined}
             className={`tab ${tab === value ? "active" : ""}`}
             onClick={() => setTab(value)}
           >

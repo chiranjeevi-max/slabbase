@@ -20,6 +20,7 @@ export function StudioItem({
   onSelect,
   onDragState,
   onResize,
+  preview,
   onGuide,
 }: {
   item: LayoutItem;
@@ -30,29 +31,40 @@ export function StudioItem({
   onSelect: () => void;
   onDragState: (item: LayoutItem | null) => void;
   onResize: (patch: Partial<LayoutItem>) => void;
+  preview: GridRect | null;
   onGuide: (guide: GridRect | null) => void;
 }) {
   const resizeRef = useRef(false);
+  const resizeTarget = useRef<GridRect | null>(null);
   const resizeOrigin = useRef<{
+    target: Element;
+    pointerId: number;
     handle: ResizeHandle;
     startX: number;
     startY: number;
     rect: DOMRect;
+    zoom: number;
     item: LayoutItem;
   } | null>(null);
 
   const beginResize = (event: React.PointerEvent, handle: ResizeHandle) => {
+    if (event.button !== 0 || resizeRef.current) return;
     event.preventDefault();
     event.stopPropagation();
     const canvas = event.currentTarget.closest(".canvas");
     if (!(canvas instanceof HTMLElement)) return;
+    event.currentTarget.closest<HTMLElement>(".studio-item")?.focus({ preventScroll: true });
     resizeRef.current = true;
     event.currentTarget.setPointerCapture(event.pointerId);
+    const rect = canvas.getBoundingClientRect();
     resizeOrigin.current = {
+      target: event.currentTarget,
+      pointerId: event.pointerId,
       handle,
       startX: event.clientX,
       startY: event.clientY,
-      rect: canvas.getBoundingClientRect(),
+      rect,
+      zoom: rect.width / canvas.offsetWidth,
       item: { ...item },
     };
     onGuide({ x: item.x, y: item.y, w: item.w, h: item.h });
@@ -62,7 +74,7 @@ export function StudioItem({
     const origin = resizeOrigin.current;
     if (!origin || !(origin.rect.width > 0)) return;
     const rawDx = ((event.clientX - origin.startX) / origin.rect.width) * GRID_COLUMNS;
-    const rawDy = (event.clientY - origin.startY) / ROW_HEIGHT;
+    const rawDy = (event.clientY - origin.startY) / (ROW_HEIGHT * origin.zoom);
     if (!Number.isFinite(rawDx) || !Number.isFinite(rawDy)) return;
     const dx = Math.round(rawDx);
     const dy = Math.round(rawDy);
@@ -85,14 +97,24 @@ export function StudioItem({
       y = Math.max(minimum, Math.min(maximum, origin.item.y + dy));
       h = bottom - y;
     }
-    onResize({ x, y, w, h });
-    onGuide({ x, y, w, h });
+    const previous = resizeTarget.current;
+    if (previous && previous.x === x && previous.y === y && previous.w === w && previous.h === h) return;
+    resizeTarget.current = { x, y, w, h };
+    onGuide(resizeTarget.current);
   };
 
-  const endResize = (event: React.PointerEvent) => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+  const endResize = (event?: React.PointerEvent) => {
+    const origin = resizeOrigin.current;
+    if (!origin || (event && event.pointerId !== origin.pointerId)) return;
+    if (origin.target.hasPointerCapture(origin.pointerId)) {
+      origin.target.releasePointerCapture(origin.pointerId);
     }
+    const next = resizeTarget.current;
+    if (event?.type === "pointerup" && next &&
+        (next.x !== item.x || next.y !== item.y || next.w !== item.w || next.h !== item.h)) {
+      onResize(next);
+    }
+    resizeTarget.current = null;
     resizeRef.current = false;
     resizeOrigin.current = null;
     onGuide(null);
@@ -103,7 +125,7 @@ export function StudioItem({
       className={`studio-item ${selected ? "selected" : ""} ${
         resizeRef.current ? "resizing" : ""
       }`}
-      style={gridItemStyle(item)}
+      style={gridItemStyle(preview ?? item)}
       role="button"
       tabIndex={0}
       aria-pressed={selected}
@@ -122,7 +144,23 @@ export function StudioItem({
         onSelect();
       }}
       onKeyDown={(event) => {
-        if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+        if (resizeOrigin.current) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "Escape") endResize();
+          return;
+        }
+        if (event.target !== event.currentTarget) return;
+        if (selected && ["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"].includes(event.key)) {
+          event.preventDefault();
+          const dx = Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
+          const dy = Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
+          const x = Math.max(0, Math.min(GRID_COLUMNS - item.w, item.x + dx));
+          const y = Math.max(0, Math.min(MAX_GRID_ROW, item.y + dy));
+          if (item.x !== x || item.y !== y) onResize({ x, y });
+          return;
+        }
+        if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         if (!event.repeat) onSelect();
       }}
@@ -191,6 +229,7 @@ export function StudioItem({
             onPointerMove={moveResize}
             onPointerUp={endResize}
             onPointerCancel={endResize}
+            onLostPointerCapture={endResize}
           />
         ))}
     </div>

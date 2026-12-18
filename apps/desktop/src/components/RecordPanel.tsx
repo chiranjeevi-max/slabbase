@@ -8,6 +8,7 @@ import {
   recordTitle,
   valueText,
 } from "../types";
+import { useFocusTrap } from "../focus";
 import { confirmDestructive } from "../native";
 import { FieldInput } from "./FieldInput";
 import { PortalGrid } from "./PortalGrid";
@@ -15,11 +16,15 @@ import { DraftField, DraftFieldLabel, fallbackValue } from "./DraftFields";
 import { Icon } from "./Icons";
 
 export function RecordPanel({
+  panel,
   width,
   closing = false,
+  compact = false,
 }: {
+  panel: React.RefObject<HTMLElement | null>;
   width: number;
   closing?: boolean;
+  compact?: boolean;
 }) {
   const schema = useStore((state) => state.schema);
   const activeTable = useStore((state) => state.activeTable);
@@ -34,7 +39,6 @@ export function RecordPanel({
   const openHistory = useStore((state) => state.openHistory);
   const closeHistory = useStore((state) => state.closeHistory);
   const restoreRevision = useStore((state) => state.restoreRevision);
-  const [pulse, setPulse] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">(
     "idle",
   );
@@ -46,15 +50,10 @@ export function RecordPanel({
   const failedEdits = useRef(new Map<string, Value>());
   const latestCommit = useRef(new Map<string, number>());
   const pendingCommits = useRef(new Set<string>());
+  const editing = useRef(new Set<string>());
   const panelStyle = { "--inspector-w": `${width}px` } as CSSProperties;
 
   const table = schema?.tables.find((candidate) => candidate.name === activeTable);
-
-  useEffect(() => {
-    if (!pulse) return;
-    const timer = window.setTimeout(() => setPulse(null), 480);
-    return () => window.clearTimeout(timer);
-  }, [pulse]);
 
   useEffect(() => {
     // A save state belongs to one record. Selecting another record starts a
@@ -62,11 +61,12 @@ export function RecordPanel({
     setSaveStatus("idle");
     failedEdits.current.clear();
     pendingCommits.current.clear();
+    editing.current.clear();
   }, [selectedId, table?.name]);
 
   if (!table) {
     return (
-      <aside className={`record-panel ${closing ? "is-closing" : ""}`} data-testid="inspector" style={panelStyle}>
+      <aside ref={panel} inert={closing} className={`record-panel ${closing ? "is-closing" : ""}`} data-testid="inspector" style={panelStyle}>
         <InspectorHeader eyebrow="Inspector" title="No table" />
         <p className="inspector-hint">Select a table to inspect its records.</p>
       </aside>
@@ -74,7 +74,7 @@ export function RecordPanel({
   }
 
   if (creating) {
-    return <DraftRecord table={table} width={width} closing={closing} />;
+    return <DraftRecord panel={panel} key={table.id} compact={compact} table={table} width={width} closing={closing} />;
   }
 
   if (
@@ -84,9 +84,11 @@ export function RecordPanel({
     bundle.record.id !== selectedId
   ) {
     return (
-      <aside className={`record-panel ${closing ? "is-closing" : ""}`} data-testid="inspector" style={panelStyle}>
-        <InspectorHeader eyebrow={table.name} title="Inspector" />
-        <p className="inspector-hint">Select a record to inspect its fields and portals.</p>
+      <aside ref={panel} inert={closing} className={`record-panel ${closing ? "is-closing" : ""}`} data-testid="inspector" style={panelStyle}>
+        <InspectorHeader eyebrow={table.name} title={selectedId === null ? "Inspector" : "#" + selectedId} />
+        <p className="inspector-hint" role="status" aria-busy={selectedId !== null}>
+          {selectedId === null ? "Select a record to inspect its fields and portals." : "Loading record…"}
+        </p>
       </aside>
     );
   }
@@ -111,6 +113,7 @@ export function RecordPanel({
     ) {
       return false;
     }
+    editing.current.delete(column);
     setSaveStatus("saving");
     const attempt = (latestCommit.current.get(column) ?? 0) + 1;
     latestCommit.current.set(column, attempt);
@@ -127,20 +130,19 @@ export function RecordPanel({
     }
     if (latestCommit.current.get(column) !== attempt) return ok;
     pendingCommits.current.delete(column);
-    if (ok) setPulse(column);
-    else failedEdits.current.set(column, value);
+    if (!ok) failedEdits.current.set(column, value);
     setSaveStatus(
       failedEdits.current.size > 0
         ? "error"
         : pendingCommits.current.size > 0
           ? "saving"
-          : "saved",
+          : editing.current.size ? "idle" : "saved",
     );
     return ok;
   };
 
   return (
-    <aside className={`record-panel ${closing ? "is-closing" : ""}`} data-testid="inspector" style={panelStyle} aria-label="Record inspector">
+    <aside ref={panel} inert={closing} className={`record-panel ${closing ? "is-closing" : ""}`} data-testid="inspector" style={panelStyle} aria-label="Record inspector">
       <header className="record-header">
         <div className="record-heading">
           <span className="eyebrow">
@@ -287,7 +289,7 @@ export function RecordPanel({
         </section>
       )}
 
-      <div className="record-scroll">
+      <div className="record-scroll" key={table.id + ":" + selectedId}>
         <div className={`record-form ${narrow ? "narrow" : ""}`}>
           {items.map((item) => {
             if (item.kind.kind === "section") {
@@ -312,10 +314,12 @@ export function RecordPanel({
               );
               if (!column) return null;
               const value = bundle.record.values[column.name] ?? "Null";
+              const currency = typeof value === "object" && "Currency" in value ? value.Currency.currency : "";
+              const isTotal = isComputedColumn(column) && /^(grand )?total$/i.test(column.name);
               const hideLabel = inspector.hiddenLabels.has(item.id);
               return (
                 <div
-                  className={`form-item ${
+                  className={`form-item ${isTotal ? "summary-total" : ""} ${
                     inspector.fullWidth.has(item.id) ? "long-field" : ""
                   } ${hideLabel ? "no-label" : ""}`}
                   key={item.id}
@@ -323,16 +327,24 @@ export function RecordPanel({
                   {!hideLabel && (
                     <span className="field-label">
                       {column.name}
+                      {column.ty.kind === "decimal" && /^tax rate$/i.test(column.name) &&
+                        typeof value === "object" && "Decimal" in value &&
+                        <span className="field-type">{asPercent(value.Decimal)}</span>}
                       {isComputedColumn(column) && (
-                        <span className="field-type">computed</span>
+                        <span className="field-type" title="Computed">ƒ {currency || "computed"}</span>
                       )}
                     </span>
                   )}
                   <FieldInput
+                    key={bundle.record.id}
                     column={column}
                     value={value}
                     multiline={isMultilineField(column)}
-                    pulse={pulse === column.name}
+                    onEdit={() => {
+                      editing.current.add(column.name);
+                      setSaveStatus((status) => status === "saved" ? "idle" : status);
+                    }}
+                    onCancel={() => { editing.current.delete(column.name); }}
                     onCommit={(next) => commit(column.name, next)}
                   />
                 </div>
@@ -341,7 +353,7 @@ export function RecordPanel({
             if (item.kind.kind === "portal") {
               return (
                 <PortalGrid
-                  key={item.id}
+                  key={item.id + ":" + bundle.record.id}
                   relationName={item.kind.relation}
                   columns={item.kind.columns}
                   parentId={bundle.record.id}
@@ -376,28 +388,74 @@ function InspectorHeader({ eyebrow, title }: { eyebrow: string; title: string })
   );
 }
 
+// The editor keeps the exact decimal. Only the supplementary label shifts the point.
+function asPercent(text: string) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text);
+  if (!match) return "";
+  const fraction = (match[3] ?? "").padEnd(2, "0");
+  const whole = (match[2] + fraction.slice(0, 2)).replace(/^0+(?=\d)/, "");
+  const suffix = fraction.slice(2).replace(/0+$/, "");
+  return match[1] + whole + (suffix ? "." + suffix : "") + "%";
+}
+
 function DraftRecord({
+  panel,
+  compact,
   table,
   width,
   closing,
 }: {
   table: Table;
   width: number;
+  panel: React.RefObject<HTMLElement | null>;
   closing: boolean;
+  compact: boolean;
 }) {
-  const [values, setValues] = useState<Record<string, Value>>(() => {
-    const initial: Record<string, Value> = {};
-    for (const column of table.columns) {
-      if (!isComputedColumn(column)) initial[column.name] = fallbackValue(column);
+  const draft = useStore((state) => state.recordDrafts[table.id]);
+  const relations = useStore((state) => state.schema?.relations);
+  const saving = Boolean(draft?.saving);
+  const defaults = useRef(new Map<string, Value>());
+  const values: Record<string, Value> = {};
+  for (const column of table.columns) {
+    if (isComputedColumn(column)) continue;
+    const linked = relations?.some((r) => r.child_table === table.name && r.child_column === column.name);
+    if (!defaults.current.has(column.id)) {
+      defaults.current.set(column.id, linked ? column.default ?? "Null" : fallbackValue(column));
     }
-    return initial;
-  });
-  const [saving, setSaving] = useState(false);
+    values[column.name] = draft?.values[column.id] ?? defaults.current.get(column.id) ?? "Null";
+  }
+  const change = (column: Column, value?: Value, invalidText?: string | null) => {
+    useStore.setState((state) => {
+      const previous = state.recordDrafts[table.id];
+      if (previous?.saving) return state;
+      const invalid = { ...previous?.invalid };
+      if (invalidText != null) invalid[column.id] = invalidText;
+      else delete invalid[column.id];
+      const next = { ...previous?.values };
+      if (value !== undefined) next[column.id] = value;
+      return { recordDrafts: {
+        ...state.recordDrafts, [table.id]: { values: next, invalid, focus: column.id },
+      } };
+    });
+  };
+  useFocusTrap(compact && !closing, panel);
+  useEffect(() => {
+    if (closing) return;
+    const opener = document.activeElement;
+    const fields = panel.current?.querySelectorAll<HTMLElement>(".draft-field input, .draft-field select, .draft-field textarea");
+    const lastFocus = useStore.getState().recordDrafts[table.id]?.focus;
+    const field = Array.from(fields ?? []).find((el) => el.closest<HTMLElement>(".draft-field")?.dataset.field === lastFocus);
+    (field ?? fields?.[0])?.focus();
+    return () => {
+      if (opener instanceof HTMLElement && document.activeElement === document.body) opener.focus();
+    };
+  }, [closing, table.id, panel]);
   const [saveFailed, setSaveFailed] = useState(false);
   const panelStyle = { "--inspector-w": `${width}px` } as CSSProperties;
   const columns = table.columns.filter((column) => !isComputedColumn(column));
   const fullWidth = draftFullWidth(columns);
   const narrow = width < 340;
+  const invalid = columns.find((column) => draft?.invalid[column.id] !== undefined);
   const missing = table.columns.filter(
     (column) =>
       column.required &&
@@ -406,15 +464,13 @@ function DraftRecord({
   );
 
   const save = async () => {
-    setSaving(true);
     setSaveFailed(false);
     const ok = await useStore.getState().insertRecord(values);
-    setSaving(false);
     if (!ok) setSaveFailed(true);
   };
 
   return (
-    <aside className={`record-panel ${closing ? "is-closing" : ""}`} data-testid="inspector" style={panelStyle} aria-label="New record">
+    <aside ref={panel} inert={closing} role={compact ? "dialog" : undefined} aria-modal={compact || undefined} className={`record-panel ${closing ? "is-closing" : ""}`} data-testid="inspector" style={panelStyle} aria-label="New record">
       <header className="record-header">
         <div className="record-heading">
           <span className="eyebrow">{table.name}</span>
@@ -425,40 +481,43 @@ function DraftRecord({
           className="icon-control"
           title="Cancel"
           aria-label="Cancel"
+          disabled={saving}
           onClick={() => useStore.getState().cancelCreate()}
         >
           <Icon name="x" size={14} strokeWidth={1.5} />
         </button>
       </header>
       <div className="record-scroll">
-        <div className={`draft-grid ${narrow ? "narrow" : ""}`}>
+        <fieldset disabled={saving} className={`draft-grid ${narrow ? "narrow" : ""}`}>
           {columns.map((column) => (
             <label
               className={`draft-field ${fullWidth.has(column.id) ? "long-field" : ""}`}
-              key={column.name}
+              key={column.id}
+              data-field={column.id}
             >
               <DraftFieldLabel column={column} />
               <DraftField
                 column={column}
                 value={values[column.name] ?? null}
-                onChange={(value) =>
-                  setValues((current) => ({ ...current, [column.name]: value }))
-                }
+                invalidText={draft?.invalid[column.id]}
+                onInvalid={(text) => change(column, undefined, text)}
+                onChange={(value) => change(column, value)}
               />
             </label>
           ))}
-        </div>
+        </fieldset>
       </div>
       <footer className="record-footer">
         <button
           type="button"
           className="button compact"
+          disabled={saving}
           onClick={() => useStore.getState().cancelCreate()}
         >
           Cancel
         </button>
         <span className="draft-required" role="status">
-          {missing.length > 0
+          {invalid ? `Check ${invalid.name}` : missing.length > 0
             ? `Required: ${missing.map((column) => column.name).join(", ")}`
             : saveFailed
               ? "Couldn't create record. Try again."
@@ -467,7 +526,7 @@ function DraftRecord({
         <button
           type="button"
           className="button primary compact"
-          disabled={saving || missing.length > 0}
+          disabled={saving || Boolean(invalid) || missing.length > 0}
           onClick={() => void save()}
         >
           {saving ? "Creating…" : "Create Record"}

@@ -167,9 +167,45 @@ declare global {
   }
 }
 
+async function mockImport(page: Page) {
+  await page.evaluate(async () => {
+    const { api } = await import("/src/api.ts");
+    Reflect.set(window, "__TAURI_INTERNALS__", { invoke: async () => "clients.csv" });
+    api.previewImport = async () => ({
+      columns: [{ name: "Name", ty: "text", nullable: false, samples: ["Sample"] }],
+      format: "csv", rowsScanned: 1, inferenceLimited: false, inferenceRows: 1,
+      issues: [], sample: [{ rowNumber: 1, values: ["Sample"] }],
+    });
+    api.validateImport = async () => ({ validRows: 1, rows: 1, issues: [] });
+    // IPC returns a fresh object even when the schema hasn't changed.
+    const readSchema = api.getSchema;
+    api.getSchema = async () => structuredClone(await readSchema());
+    api.applyImport = async () => ({ inserted: 1, skipped: 0, issues: [] });
+  });
+}
+
+async function validatedImport(page: Page) {
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: "Choose file" }).click();
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByRole("button", { name: "Validate rows" }).click();
+  const apply = page.getByRole("button", { name: "Import into Clients" });
+  await expect(apply).toBeEnabled();
+  return apply;
+}
+
+async function mockPdfExport(page: Page) {
+  await page.evaluate(async () => {
+    const { api } = await import("/src/api.ts");
+    Reflect.set(window, "__TAURI_INTERNALS__", { invoke: async () => "clients.pdf" });
+    api.exportTablePdf = async () => ({ truncated: true, rows: 25_000, pages: 800 });
+  });
+}
+
 async function pauseFixtureCall(
   page: Page,
-  method: "saveLayout" | "getSchema" | "readRecord" | "auditEntries" | "updateRow" | "pageRows",
+  method: "saveLayout" | "getSchema" | "readRecord" | "auditEntries" | "updateRow" | "pageRows" | "renderFormHtml" | "previewImport"
+    | "insertRow" | "undoState" | "workspaceInfo" | "integrityCheck" | "exportTablePdf" | "applyImport" | "search",
   failureCode?: string,
 ) {
   await page.evaluate(async ({ path, method, failureCode }) => {
@@ -915,6 +951,14 @@ test.describe("interaction polish", () => {
     expect(box.y).toBeGreaterThanOrEqual(8);
     expect(box.x + box.width).toBeLessThanOrEqual(viewport.width - 8);
     expect(box.y + box.height).toBeLessThanOrEqual(viewport.height - 8);
+    await expect(menu).toBeFocused();
+    const actions = menu.getByRole("menuitem");
+    await page.keyboard.press("ArrowUp");
+    await expect(actions.last()).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(actions.first()).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(actions.last()).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
 
@@ -2318,7 +2362,9 @@ test.describe("form studio state", () => {
     await expect(h).toHaveValue("65535");
   });
 
-  test("form palette items support keyboard activation and pointer dragging", async ({ page }) => {
+  test("form palette items support keyboard activation and pointer dragging", async ({ page, browserName }) => {
+    // macOS WebKit uses Option-Tab to include buttons in its default focus cycle.
+    const nextControl = browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
     await boot(page);
     await page.getByRole("tab", { name: "Form" }).click();
     const palette = page.getByRole("complementary", { name: "Form elements" });
@@ -2329,14 +2375,14 @@ test.describe("form studio state", () => {
     await expect(field).toHaveCount(0);
 
     await page.getByRole("button", { name: "Save Form" }).focus();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(nextControl);
     await expect(palette.getByRole("button", { name: /^Name\b/ })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(field).toHaveCount(1);
 
     const section = palette.getByRole("button", { name: /^Section\b/ });
     await page.getByRole("button", { name: "Save Form" }).focus();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(nextControl);
     await expect(section).toBeFocused();
     await expect(section).toHaveCSS("outline-width", "2px");
     await page.keyboard.press("Space");
@@ -2345,7 +2391,7 @@ test.describe("form studio state", () => {
     const relation = palette.getByRole("combobox", { name: "Child relation" });
     await relation.selectOption("Client Invoices");
     await relation.focus();
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(nextControl);
     await expect(palette.getByRole("button", { name: /^Portal\b/ })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(canvas.locator(".studio-portal").getByText("Client Invoices")).toHaveCount(1);
@@ -2365,8 +2411,7 @@ test.describe("form studio state", () => {
     const width = page.viewportSize()?.width ?? 0;
     test.skip(width !== 1440, "form inspector survival runs once at the laptop size");
     const errors = await boot(page);
-    // Seed the fixture undo stack so Cmd+Z below actually replaces the schema
-    // object, which is what triggers the Form Studio reset in the old code.
+    // Give the workspace its own undo entry before editing the form.
     const cell = page.locator('.grid-cell[data-column="Name"]').first();
     await cell.dblclick();
     const inline = cell.locator("input.field-input");
@@ -2384,13 +2429,16 @@ test.describe("form studio state", () => {
     await y.fill("5");
     await expect(y).toHaveValue("5");
 
-    // Blur the number input so Cmd+Z is an app undo, not native text undo.
+    // Canvas undo is local. A workspace refresh must also preserve this draft.
     await item.click();
     await page.keyboard.press("Meta+z");
-    await page.waitForTimeout(500);
-
-    // The undo refreshed the schema object. The unsaved Y position and the
-    // item selection must still be there.
+    await expect(y).toHaveValue("0");
+    await page.keyboard.press("Meta+Shift+z");
+    await expect(y).toHaveValue("5");
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      await useStore.getState().refreshAfterImport();
+    });
     await expect(page.locator(".inspector-grid input").nth(1)).toHaveValue("5");
     await expect(page.locator(".studio-item.selected")).toHaveCount(1);
     expect(errors).toEqual([]);
@@ -3234,7 +3282,7 @@ test.describe("view routing edge cases", () => {
         checkedAt: after.integrityCheckedAt,
       };
     });
-    expect(state).toEqual({ auditOpen: false, audit: 0, integrity: "ok", checkedAt: null });
+    expect(state).toEqual({ auditOpen: false, audit: 0, integrity: "unchecked", checkedAt: null });
     await expect(page.getByTestId("audit-drawer")).toBeHidden();
     expect(errors).toEqual([]);
   });
@@ -4442,5 +4490,1007 @@ test.describe("refresh and save ordering", () => {
     await expect(entries).toHaveCount(count);
     await expect(entries.first()).toHaveText(newest ?? "");
     expect(errors).toEqual([]);
+  });
+});
+
+test.describe("workspace refinements", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "workflow checks use the docked layout");
+    await boot(page);
+  });
+
+  test("Escape cancels grid and inspector writes and Enter restores grid focus", async ({ page }) => {
+    const cell = page.locator('.grid-cell[data-column="Name"]').first();
+    await cell.dblclick();
+    await cell.locator("input").fill("Ignore me");
+    await page.keyboard.press("Escape");
+    await expect(cell).toHaveText("Northlight Studio");
+    await expect(page.getByTestId("grid-scroll")).toBeFocused();
+    await cell.click();
+    const name = page.getByTestId("inspector").getByLabel("Name", { exact: true }).first();
+    await name.fill("Another name");
+    await name.press("Escape");
+    await expect(name).toHaveValue("Northlight Studio");
+    await expect(cell).toHaveText("Northlight Studio");
+    await cell.dblclick();
+    await cell.locator("input").fill("Saved edit");
+    await page.keyboard.press("Enter");
+    await expect(cell).toHaveText("Saved edit");
+    await expect(page.getByTestId("grid-scroll")).toBeFocused();
+  });
+
+  test("record drafts survive switching views and tables until cancelled", async ({ page }) => {
+    const create = page.getByTestId("sub-toolbar").getByRole("button", { name: "+ New Record" });
+    await create.click();
+    const name = page.getByTestId("inspector").getByLabel("Name", { exact: true }).first();
+    await name.fill("Draft Studio");
+    await page.getByRole("tab", { name: "Form" }).click();
+    await page.getByRole("tab", { name: "Table" }).click();
+    await expect(name).toHaveValue("Draft Studio");
+    await selectTable(page, "Invoices");
+    await selectTable(page, "Clients");
+    await expect(name).toHaveValue("Draft Studio");
+    await page.locator(".record-footer button").first().click();
+    await create.click();
+    await expect(name).toHaveValue("");
+    await expect(name).toBeFocused();
+  });
+
+  test("one undo restores a removed form item without undoing data", async ({ page }) => {
+    const cell = page.locator('.grid-cell[data-column="Name"]').first();
+    await cell.dblclick();
+    await cell.locator("input").fill("Studio West");
+    await page.keyboard.press("Enter");
+    await expect(cell).toHaveText("Studio West");
+    await page.getByRole("tab", { name: "Form" }).click();
+    const items = page.locator(".studio-item");
+    await items.nth(1).click();
+    await page.getByText("Remove Item", { exact: true }).click();
+    await expect(items).toHaveCount(7);
+    await page.keyboard.press("Meta+z");
+    await expect(items).toHaveCount(8);
+    await page.keyboard.press("Meta+Shift+z");
+    await expect(items).toHaveCount(7);
+    await page.getByRole("tab", { name: "Table" }).click();
+    await expect(cell).toHaveText("Studio West");
+  });
+
+  test("search never activates the previous term", async ({ page }) => {
+    await page.getByTestId("search-trigger").click();
+    const q = page.getByLabel("Search records and commands");
+    await q.fill("Northlight");
+    await expect(page.getByRole("option", { name: /Northlight Studio/ })).toBeVisible();
+    const pending = await pauseFixtureCall(page, "search");
+    await q.fill("Hiraya");
+    await pending.started();
+    await q.press("Enter");
+    await expect(q).toBeFocused();
+    await pending.release();
+    await expect(page.getByRole("option", { name: /Hiraya Ceramics/ })).toBeVisible();
+    await q.fill("Projects");
+    await expect(page.getByRole("option", { name: /Go to Projects/ })).toBeVisible();
+  });
+
+  test("relationship fields search labels and reject fractional IDs", async ({ page }) => {
+    await selectTable(page, "Line Items");
+    await page.getByTestId("sub-toolbar").getByRole("button", { name: "+ New Record" }).click();
+    const invoice = page.getByRole("combobox", { name: "Invoice", exact: true });
+    await expect(invoice).toHaveValue("");
+    await invoice.fill("1.9");
+    await invoice.press("Tab");
+    await expect(invoice).toHaveValue("1.9");
+    await expect(page.getByRole("button", { name: "Create Record" })).toBeDisabled();
+    await invoice.fill("INV-2026-002");
+    await page.getByRole("option", { name: /INV-2026-002/ }).click();
+    await expect(invoice).toHaveValue(/INV-2026-002.*#2/);
+  });
+
+  test("keyboard navigation keeps the whole active cell in view", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    const grid = page.getByTestId("grid-scroll");
+    await grid.focus();
+    for (let i = 0; i < 9; i++) await page.keyboard.press("ArrowRight");
+    await expect.poll(() => grid.evaluate((el) => {
+      const cell = el.querySelector(".grid-cell.focused")?.getBoundingClientRect();
+      return !!cell && cell.right <= el.getBoundingClientRect().right + 1;
+    })).toBe(true);
+  });
+
+  test("integrity starts unchecked and print changes invalidate proof", async ({ page }) => {
+    await page.getByRole("button", { name: "Check Integrity" }).click();
+    await expect(page.getByText("Integrity OK", { exact: true })).toBeVisible();
+    await page.locator(".integrity-popover button").first().click();
+    await page.locator('.grid-cell[data-column="Name"]').first().click();
+    await expect(page.getByTestId("inspector")).toBeVisible();
+    await page.getByRole("button", { name: "Print or Export PDF" }).click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.locator("iframe")).toHaveCount(1);
+    await page.getByRole("button", { name: "Table", exact: true }).click();
+    await expect(page.locator("iframe")).toHaveCount(0);
+    await expect(page.locator(".print-note")).toContainText("25,000");
+  });
+});
+
+test.describe("native workbench", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "desktop tools");
+    await boot(page);
+  });
+
+  test("column edges resize without sorting and reset on double click", async ({ page }) => {
+    const header = page.locator('.column-header[data-column="Name"]');
+    const start = (await header.boundingBox())!;
+    const grip = header.locator(".column-grip");
+    await expect(grip).toBeVisible();
+    await grip.hover();
+    await page.mouse.down();
+    await page.mouse.move(start.x + start.width + 64, start.y + 12);
+    await page.mouse.up();
+    await expect(header).toHaveAttribute("aria-sort", "none");
+    expect((await header.boundingBox())!.width).toBeGreaterThan(start.width + 50);
+    await grip.dblclick();
+    expect((await header.boundingBox())!.width).toBeCloseTo(start.width, 0);
+  });
+
+  test("studio preview shows record data and arrows nudge the design", async ({ page }) => {
+    await page.getByRole("tab", { name: "Form" }).click();
+    const item = page.locator(".studio-item").nth(1);
+    await item.click();
+    const y = page.locator(".inspector-grid input").nth(1);
+    const start = Number(await y.inputValue());
+    await item.press("ArrowDown");
+    await expect(y).toHaveValue(String(start + 1));
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.locator(".canvas")).toContainText("Northlight Studio");
+    await expect(page.locator(".canvas")).toContainText("Identity refresh");
+    await page.getByRole("button", { name: "Design", exact: true }).click();
+    await expect(y).toHaveValue(String(start + 1));
+  });
+
+  test("schema keyboard and pointer targets agree", async ({ page }) => {
+    await page.getByRole("tab", { name: "Schema" }).click();
+    const node = page.locator(".schema-node").filter({ hasText: "Invoices" });
+    await node.click();
+    await expect(page.locator(".manage-relation-row.linked")).toHaveCount(3);
+    await page.getByTestId("search-trigger").click();
+    await expect(page.getByRole("option", { name: /Add column to Invoices/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Zoom in graph" }).click();
+    await expect(page.locator(".schema-map")).toHaveAttribute("data-scale", "1.2");
+    await page.getByRole("button", { name: "Fit graph" }).click();
+    const top = () => node.evaluate((el) => parseFloat(el.style.top));
+    const original = await top();
+    const box = (await node.boundingBox())!;
+    await page.mouse.move(box.x + 20, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 20, box.y + 65, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(top).toBeGreaterThan(original + 40);
+    const moved = await top();
+    await page.getByRole("tab", { name: "Table" }).click();
+    await page.getByRole("tab", { name: "Schema" }).click();
+    await expect.poll(top).toBeCloseTo(moved, 2);
+    await page.getByRole("button", { name: "Arrange", exact: true }).click();
+    await expect.poll(top).toBe(original);
+  });
+
+  test("import keeps advanced settings out of the initial choice", async ({ page }) => {
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(page.getByText("Batch", { exact: true })).toBeHidden();
+    await page.getByText("Advanced", { exact: true }).click();
+    await expect(page.getByText("Batch", { exact: true })).toBeVisible();
+  });
+});
+
+test.describe("verification and recovery", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "run once with fixture IPC");
+    await boot(page);
+  });
+
+  test("long audit actions keep both history controls inside the drawer", async ({ page }) => {
+    const action = "Rename column to " + "A".repeat(60);
+    await page.evaluate(async (label) => {
+      const { useStore } = await import("/src/store.ts");
+      useStore.setState({ undoState: {
+        can_undo: true, can_redo: true, undo_label: label, redo_label: label, depth: 3,
+      } });
+    }, action);
+    await page.keyboard.press("Meta+4");
+    const bar = page.locator(".audit-actions");
+    await expect(bar.getByRole("button", { name: "Undo " + action })).toBeVisible();
+    await expect(bar.getByRole("button", { name: "Redo " + action })).toBeVisible();
+    expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      useStore.setState(({ undoState }) => ({ undoState: { ...undoState, redo_label: null, can_redo: false } }));
+    });
+    const redo = bar.getByRole("button", { name: "Redo", exact: true }).locator("span");
+    expect(await redo.evaluate((el) => el.clientWidth >= el.scrollWidth)).toBe(true);
+  });
+
+  test("a grid relationship can be cancelled or chosen without opening the inspector", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    const cell = page.locator('.grid-cell[data-column="Client"]').first();
+    await cell.dblclick();
+    await cell.locator("input").fill("#2");
+    await expect(page.getByRole("option", { name: /Hiraya/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(cell).toHaveText("1");
+    await cell.dblclick();
+    await page.getByRole("option", { name: /Hiraya/ }).click();
+    await expect(cell).toHaveText("2");
+    await cell.dblclick();
+    await expect(page.getByRole("option", { name: /Northlight/ })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(cell).toHaveText("2");
+    await settle(page);
+    await expect(page.getByTestId("inspector")).toBeHidden();
+    await expect(page.getByTestId("grid-scroll")).toBeFocused();
+  });
+
+  test("CSV changes after validation require another preview", async ({ page }) => {
+    await mockImport(page);
+    const apply = await validatedImport(page);
+    await page.getByLabel("Delimiter").fill("|");
+    await expect(apply).toHaveCount(0);
+    await page.getByRole("button", { name: "Preview" }).click();
+    await expect(apply).toBeDisabled();
+    const call = await pauseFixtureCall(page, "previewImport");
+    await page.getByRole("button", { name: "Preview" }).click();
+    await call.started();
+    await page.getByRole("button", { name: "Close import dialog" }).click();
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    await call.release();
+    await settle(page);
+    await expect(page.getByRole("button", { name: "Validate rows" })).toHaveCount(0);
+  });
+
+  test("a late write cannot erase newer text or label it saved", async ({ page }) => {
+    await openInspector(page);
+    const name = page.getByTestId("inspector").getByRole("textbox", { name: "Name", exact: true }).first();
+    const save = await pauseFixtureCall(page, "updateRow");
+    await name.fill("First edit");
+    await name.press("Enter");
+    await save.started();
+    await name.fill("Still typing");
+    await save.release();
+    await expect(page.locator(".grid-row").first()).toContainText("First edit");
+    await settle(page);
+    await expect(name).toHaveValue("Still typing");
+    await expect(page.locator(".save-status")).not.toContainText("Saved");
+    await name.press("Escape");
+    await expect(name).toHaveValue("First edit");
+  });
+
+  test("a relation can be set by ID, cancelled and reopened by label", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    await page.locator(".grid-row").first().locator('[data-column="Number"]').click();
+    const client = page.getByRole("combobox", { name: "Client", exact: true });
+    await expect(client).toHaveValue("Northlight Studio · #1");
+    await client.fill("#2");
+    await expect(page.getByRole("option", { name: /Hiraya/ })).toBeVisible();
+    await client.press("Enter");
+    await expect(client).toHaveValue("Hiraya Ceramics · #2");
+    await client.fill("Northlight");
+    await client.press("Escape");
+    await expect(client).toHaveValue("Hiraya Ceramics · #2");
+    await expect(page.locator(".grid-row").first().locator('[data-column="Client"]')).toHaveText("2");
+  });
+
+  test("a compact draft traps Tab and restores its values and focus", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "+ New Record" }).click();
+    const draft = page.getByTestId("inspector");
+    const name = draft.getByRole("textbox", { name: "Name", exact: true });
+    await expect(name).toBeFocused();
+    await name.fill("Small workspace");
+    const notes = draft.getByRole("textbox", { name: "Notes", exact: true });
+    await notes.fill("Keep my place");
+    await draft.getByRole("button", { name: "Create Record" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(draft.getByRole("button", { name: "Cancel" }).first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(draft).toBeHidden();
+    await openInspector(page);
+    await expect(draft.getByRole("heading", { name: "Northlight Studio" })).toBeVisible();
+    await draft.getByRole("button", { name: "Close inspector" }).click();
+    await page.getByRole("button", { name: "+ New Record" }).click();
+    await settle(page);
+    await expect(notes).toBeFocused();
+    await expect(name).toHaveValue("Small workspace");
+  });
+
+  test("save confirmation clears on edit and delayed proof cannot replace new scope", async ({ page }) => {
+    await page.locator(".grid-row").first().locator('[data-column="Name"]').click();
+    const name = page.getByTestId("inspector").getByLabel("Name", { exact: true }).first();
+    await name.fill("Studio A");
+    await name.press("Enter");
+    await expect(page.locator(".save-status")).toContainText("Saved");
+    await name.fill("Studio B");
+    await expect(page.locator(".save-status")).not.toContainText("Saved");
+    await name.press("Escape");
+    await page.getByRole("button", { name: "Print or Export PDF" }).click();
+    const call = await pauseFixtureCall(page, "renderFormHtml");
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await call.started();
+    await page.getByRole("button", { name: "Table", exact: true }).click();
+    await call.release();
+    await expect(page.locator(".print-note")).toContainText("3 rows");
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.locator("iframe")).toHaveAttribute("srcdoc", /Fixture table preview/);
+  });
+});
+
+test.describe("motion and polish", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "motion checks run at the laptop size");
+    await boot(page);
+  });
+
+  for (const reducedMotion of ["reduce", "no-preference"] as const) {
+    test(`dismissal fades the scrim and releases focus (${reducedMotion})`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion });
+      const trigger = page.getByRole("button", { name: "Import", exact: true });
+      await trigger.click();
+      const sheet = page.getByTestId("import-dialog");
+      await expect(sheet).toBeVisible();
+      const exit = await sheet.evaluate(async (panel) => {
+        const scrim = panel.parentElement!;
+        await Promise.all([panel, scrim].flatMap(el => el.getAnimations().map(a => a.finished)));
+        const snapshot = (el: Element) => {
+          const css = getComputedStyle(el, el === scrim ? "::before" : null);
+          return { name: css.animationName, duration: css.animationDuration, inert: !!el.closest("[inert]") };
+        };
+        const closing = new Promise<void>(resolve => {
+          const observer = new MutationObserver(() => {
+            if (!scrim.classList.contains("is-closing")) return;
+            observer.disconnect();
+            resolve();
+          });
+          observer.observe(scrim, { attributes: true });
+        });
+        const format = panel.querySelector("select")!;
+        format.focus();
+        const ring = getComputedStyle(format).boxShadow;
+        panel.querySelector<HTMLButtonElement>(".modal-header button")!.click();
+        await closing;
+        return [snapshot(scrim), snapshot(panel), getComputedStyle(format).boxShadow === ring && ring !== "none"];
+      });
+      const duration = reducedMotion === "reduce" ? "0.04s" : "0.11s";
+      expect(exit[2]).toBe(true);
+      expect(exit[0]).toEqual({ duration, name: "fade-out", inert: true });
+      expect(exit[1]).toEqual({ duration, name: reducedMotion === "reduce" ? "fade-out" : "sheet-out", inert: true });
+      await expect(sheet).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+    });
+
+    test(`toast stays centered through entrance and exit (${reducedMotion})`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion });
+      await page.getByRole("button", { name: "Check Integrity" }).click();
+      const toast = page.getByTestId("toast");
+      await expect(toast).toBeVisible();
+      const offset = await toast.evaluate(el => {
+        for (const animation of el.getAnimations()) {
+          animation.pause();
+          animation.currentTime = 20;
+        }
+        const box = el.getBoundingClientRect();
+        return Math.abs(box.left + box.width / 2 - innerWidth / 2);
+      });
+      expect(offset).toBeLessThan(1);
+      await toast.getByRole("button", { name: "Dismiss" }).click();
+      await expect(toast).toHaveCount(0);
+    });
+  }
+
+  test("save feedback keeps the heading still and edited text free of pulses", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await openInspector(page);
+    const heading = page.locator(".record-heading");
+    const name = page.locator(".form-item input[aria-label=Name]").first();
+    await expect(name).toHaveValue("Northlight Studio");
+    const width = await heading.evaluate(el => el.offsetWidth);
+    await name.fill("Confirmed");
+    await name.press("Enter");
+    const status = page.locator(".save-status");
+    await expect(status).toHaveText("Saved");
+    expect(await heading.evaluate(el => el.offsetWidth)).toBe(width);
+    await expect(status).toHaveCSS("animation-name", "fade-in");
+    await expect(name).toHaveCSS("animation-name", "none");
+    await name.fill("New draft");
+    await expect(status).toHaveText("");
+  });
+
+  test("Escape dismisses only the top popover and restores its trigger", async ({ page }) => {
+    const trigger = page.getByTestId("appearance-button");
+    await trigger.click();
+    await page.keyboard.press("Meta+k");
+    await expect(page.getByTestId("command-palette")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("command-palette")).toHaveCount(0);
+    await expect(page.getByTestId("appearance-popover")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    const integrity = page.locator(".integrity-button");
+    await integrity.click();
+    await expect(page.locator(".integrity-popover")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".integrity-popover")).toHaveCount(0);
+    await expect(integrity).toBeFocused();
+  });
+
+  test("rapid reopen cancels the previous exit and keeps the palette usable", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.keyboard.press("Meta+k");
+    const input = page.getByLabel("Search records and commands");
+    await input.fill("Northlight");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Meta+k");
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("");
+    await input.fill("Hiraya");
+    await expect(page.getByRole("option", { name: /Hiraya Ceramics/ })).toBeVisible();
+    await expect(input).toBeFocused();
+  });
+
+  test("a narrow resize keeps dimensions on canvas and Escape cancels the drag", async ({ page }) => {
+    await page.setViewportSize({ width: 1080, height: 700 });
+    await selectTable(page, "Invoices");
+    await page.getByRole("tab", { name: "Form" }).click();
+    const item = page.locator(".studio-item").nth(1);
+    await item.click();
+    const initial = await item.evaluate(el => el.offsetWidth);
+    const box = (await item.locator(".resize-handle.e").boundingBox())!;
+    await page.mouse.move(box.x + 3, box.y + 3);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 100, box.y + 3, { steps: 5 });
+    const tag = page.locator(".resize-guide-box span");
+    await expect(tag).toHaveText("1 × 2");
+    expect((await tag.boundingBox())!.x).toBeGreaterThanOrEqual((await page.locator(".canvas").boundingBox())!.x);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(tag).toHaveCount(0);
+    expect(await item.evaluate(el => el.offsetWidth)).toBe(initial);
+  });
+
+  test("a changed computed amount lights once, switching records never lights it", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    const numbers = page.locator('.grid-cell[data-column="Number"]');
+    await numbers.first().click();
+    const total = page.locator(".form-item").filter({ hasText: "Total" }).locator(".field-value").last();
+    await expect(total).toHaveText("21866.50");
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      document.addEventListener("animationstart", event => {
+        const el = event.target as HTMLElement;
+        if (el.matches(".calculation-flash")) {
+          document.body.dataset.changes = (document.body.dataset.changes ?? "") + el.parentElement?.textContent;
+        }
+      });
+      const bundle = useStore.getState().bundle!;
+      const record = bundle.record;
+      const values = { ...record.values, Total: { Currency: { currency: "USD", amount: "23382.00" } } };
+      useStore.setState({ bundle: { ...bundle, record: { ...record, values } } });
+    });
+    await expect(page.locator("body")).toHaveAttribute("data-changes", "23382.00");
+    await expect(page.locator(".calculation-flash")).toHaveCount(0);
+    const changes = await page.locator("body").getAttribute("data-changes");
+    const read = await pauseFixtureCall(page, "readRecord");
+    await numbers.nth(1).click();
+    await read.started();
+    await expect(page.getByTestId("inspector")).toContainText("Loading record");
+    await expect(total).toHaveCount(0);
+    await read.release();
+    await expect(total).toBeVisible();
+    await page.locator(".record-form").evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {}))).then(() => {}));
+    expect(await page.locator("body").getAttribute("data-changes")).toBe(changes);
+  });
+
+  test("resize guide tracks the pointer and fades after one committed drag", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.getByRole("tab", { name: "Form" }).click();
+    const item = page.locator(".studio-item").nth(1);
+    await item.click();
+    const handle = item.locator(".resize-handle.e");
+    const box = (await handle.boundingBox())!;
+    const initial = await item.evaluate(el => el.offsetWidth);
+    const guide = page.locator(".resize-guide-box");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 90, box.y, { steps: 5 });
+    await expect(guide).toBeVisible();
+    const width = await guide.evaluate(el => el.offsetWidth);
+    expect(width).toBeLessThan(initial);
+    expect(await item.evaluate(el => el.offsetWidth)).toBe(width);
+    await page.mouse.up();
+    await expect(guide).toHaveCount(0);
+    expect(await item.evaluate(el => el.offsetWidth)).toBe(width);
+    await page.keyboard.press("Meta+z");
+    await expect.poll(() => item.evaluate(el => el.offsetWidth)).toBe(initial);
+  });
+});
+
+test.describe("record and form continuity", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "run once at laptop size");
+    await boot(page);
+  });
+
+  const draft = async (page: Page) => {
+    await page.getByRole("button", { name: "+ New Record" }).click();
+    await page.getByTestId("inspector").getByLabel("Name", { exact: true }).first().fill("Draft Studio");
+    return page.getByRole("button", { name: "Create Record" });
+  };
+
+  test("a pending insert stays locked across table switches", async ({ page }) => {
+    const create = await draft(page);
+    const write = await pauseFixtureCall(page, "insertRow");
+    await create.click();
+    await write.started();
+    await selectTable(page, "Invoices");
+    await selectTable(page, "Clients");
+    await expect(page.getByTestId("inspector").getByLabel("Name", { exact: true }).first()).toBeDisabled();
+    await write.release();
+    await expect(page.getByTestId("grid-row")).toHaveCount(4);
+    await expect(create).toHaveCount(0);
+  });
+
+  for (const method of ["workspaceInfo", "undoState"] as const) {
+    test(`committed insert survives a failed ${method} refresh`, async ({ page }) => {
+      const create = await draft(page);
+      const read = await pauseFixtureCall(page, method, "SLAB_E_IO");
+      await create.click();
+      await read.started();
+      await read.release();
+      await expect(page.getByTestId("toast")).toContainText(/created.*refresh/i);
+      await expect(page.getByTestId("grid-row")).toHaveCount(4);
+      await expect(page.getByTestId("inspector").getByRole("heading", { name: "Draft Studio" })).toBeVisible();
+      await expect(create).toHaveCount(0);
+    });
+  }
+
+  test("Form Studio's inspector cannot hide a background record confirmation", async ({ page }) => {
+    const create = await draft(page);
+    const write = await pauseFixtureCall(page, "insertRow");
+    await create.click();
+    await write.started();
+    await page.getByRole("tab", { name: "Form" }).click();
+    await write.release();
+    await expect(page.getByTestId("toast")).toContainText(/Record #\d+ created in Clients/);
+  });
+
+  test("a background insert identifies the row after a failed page refresh", async ({ page }) => {
+    const create = await draft(page);
+    const write = await pauseFixtureCall(page, "insertRow");
+    await create.click();
+    await write.started();
+    await selectTable(page, "Invoices");
+    await expect(page.getByTestId("grid-row").first()).toBeVisible();
+    await page.evaluate(async () => {
+      const { api, SlabError } = await import("/src/api.ts");
+      const pageRows = api.pageRows;
+      api.pageRows = async () => {
+        api.pageRows = pageRows;
+        throw new SlabError("SLAB_E_IO", "Refresh failed");
+      };
+    });
+    await write.release();
+    await expect(page.locator(".grid-error-bar")).toContainText("Refresh failed");
+    await expect(page.getByTestId("toast")).toContainText(/Record #\d+ created in Clients/);
+  });
+
+  test("reselecting a table resumes its hidden draft", async ({ page }) => {
+    await draft(page);
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      useStore.getState().closeRecord();
+    });
+    await selectTable(page, "Clients");
+    await expect(page.getByTestId("inspector").getByLabel("Name", { exact: true }).first()).toHaveValue("Draft Studio");
+  });
+
+  test("rapid draft reopening restores the most recently edited field", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await draft(page);
+    const email = page.getByTestId("inspector").getByLabel("Email", { exact: true }).first();
+    await email.fill("draft@example.test");
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      useStore.getState().setInspectorOpen(false);
+      await new Promise(requestAnimationFrame);
+      useStore.getState().setInspectorOpen(true);
+    });
+    await expect(email).toBeFocused();
+  });
+
+  test("undo compares the draft against the latest saved layout", async ({ page }) => {
+    await page.getByRole("tab", { name: "Form" }).click();
+    const field = page.locator(".studio-item").nth(1);
+    await field.click();
+    await field.press("ArrowRight");
+    const dirty = page.locator(".studio-dirty");
+    await expect(dirty).toBeVisible();
+    const reload = (renamed: boolean) => page.evaluate(async renamed => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = structuredClone(useStore.getState().schema!);
+      const saved = schema.layouts.find(item => item.table === "Clients")!;
+      saved.updated_at++;
+      saved.items = saved.items.map(({ kind, ...rect }) => ({ ...rect, kind }));
+      if (renamed) saved.name = "Renamed";
+      useStore.setState({ schema });
+    }, renamed);
+    await reload(false);
+    await page.keyboard.press("Meta+z");
+    await expect(dirty).toHaveCount(0);
+    await reload(true);
+    await expect(dirty).toBeVisible();
+  });
+
+  test("preview reloads a renamed column on the same record", async ({ page }) => {
+    await page.evaluate(async () => {
+      const { api } = await import("/src/api.ts");
+      // Match the independent snapshots the native IPC boundary returns.
+      const { getSchema, readBundle } = api;
+      api.getSchema = async () => structuredClone(await getSchema());
+      api.readBundle = async (...args) => structuredClone(await readBundle(...args));
+    });
+    await page.getByRole("tab", { name: "Form" }).click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    const field = page.locator(".preview-item").filter({ hasText: "Email" });
+    await expect(field).toContainText("studio@northlight.example");
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      await useStore.getState().renameColumn("Clients", "Email", "Contact address");
+    });
+    await expect(page.locator(".preview-item").filter({ hasText: "Contact address" }))
+      .toContainText("studio@northlight.example");
+  });
+
+  test("preview follows workspace undo", async ({ page }) => {
+    const cell = page.locator('.grid-cell[data-column="Name"]').first();
+    await cell.dblclick();
+    await cell.locator("input").fill("Studio West");
+    await page.keyboard.press("Enter");
+    await expect(cell).toHaveText("Studio West");
+    await cell.click();
+    await expect(page.getByTestId("inspector")).toBeVisible();
+    await page.getByRole("tab", { name: "Form" }).click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.locator(".preview-title")).toContainText("Studio West");
+    await page.keyboard.press("Meta+z");
+    await expect(page.locator(".preview-title")).toContainText("Northlight Studio");
+  });
+
+  test("Tab commits an exact link even before lookup finishes", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    await page.locator('.grid-cell[data-column="Number"]').first().click();
+    const client = page.getByRole("combobox", { name: "Client", exact: true });
+    await expect(client).toHaveValue(/Northlight/);
+    const read = await pauseFixtureCall(page, "readRecord");
+    await client.fill("#2");
+    await read.started();
+    await client.press("Tab");
+    await read.release();
+    await expect(client).toHaveValue(/Hiraya/);
+    await expect(page.locator('.grid-cell[data-column="Client"]').first()).toHaveText("2");
+    await client.fill("#3");
+    await client.press("Tab");
+    await expect(client).toHaveValue(/Fieldnote/);
+  });
+
+  test("retrying the same empty relation search clears the previous failure", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    await page.locator('.grid-cell[data-column="Number"]').first().click();
+    const client = page.getByRole("combobox", { name: "Client", exact: true });
+    await expect(client).toHaveValue(/Northlight/);
+    await client.fill("missing-company");
+    const read = await pauseFixtureCall(page, "pageRows", "SLAB_E_IO");
+    await read.started();
+    await read.release();
+    await expect(page.getByText(/Couldn’t load records/)).toBeVisible();
+    await client.press("Tab");
+    await client.focus();
+    await expect(page.getByText(/No matching records/)).toBeVisible();
+  });
+});
+
+test.describe("workbench geometry and focus", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "run once at laptop size");
+    await boot(page);
+  });
+
+  test("graph drag follows the pointer, Fit includes distant nodes", async ({ page }) => {
+    await page.getByRole("tab", { name: "Schema" }).click();
+    const node = page.locator(".schema-node").nth(1);
+    const box = (await node.boundingBox())!;
+    await page.mouse.move(box.x + 20, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 100, box.y + 20, { steps: 5 });
+    expect.soft((await node.boundingBox())!.x - box.x).toBeCloseTo(80, 0);
+    await expect.soft(node).toHaveCSS("cursor", "grabbing");
+    await page.mouse.up();
+    await expect(node).toHaveCSS("cursor", "grab");
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const id = useStore.getState().schema!.tables[1].id;
+      useStore.setState({ graphPositions: { [id]: { x: 4000, y: 32 } } });
+    });
+    await page.getByRole("button", { name: "Fit graph" }).click();
+    expect(await page.locator(".schema-map-wrap").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  });
+
+  test("keyboard and pointer highlights survive each other", async ({ page }) => {
+    await page.getByRole("tab", { name: "Schema" }).click();
+    const node = page.locator(".schema-node").first();
+    const row = page.locator(".manage-relation-row").first();
+    for (const [target, focus] of [[node, node], [row, row.locator("button").first()]]) {
+      await focus.focus();
+      await target.hover();
+      await page.mouse.move(1, 1);
+      await expect(target).toHaveClass(/linked/);
+      await target.hover();
+      await focus.blur();
+      await expect(target).toHaveClass(/linked/);
+      await page.mouse.move(1, 1);
+      await expect(target).not.toHaveClass(/linked/);
+    }
+  });
+
+  test("one table cannot define a relation", async ({ page }) => {
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = useStore.getState().schema!;
+      useStore.setState({ schema: { ...schema, tables: schema.tables.slice(0, 1), relations: [] } });
+    });
+    await page.getByRole("tab", { name: "Schema" }).click();
+    await expect.soft(page.getByRole("button", { name: "Add Relation" })).toBeDisabled();
+    await page.getByRole("button", { name: "+ Table", exact: true }).click();
+    const relation = page.getByRole("tab", { name: "New Relation" });
+    await expect(relation).toBeDisabled();
+    await expect(relation).toHaveAttribute("title", /two tables/i);
+  });
+
+  test("wide flexible columns resize by the requested keyboard and pointer distances", async ({ page }) => {
+    await page.setViewportSize({ width: 3440, height: 1440 });
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = structuredClone(useStore.getState().schema!);
+      const table = schema.tables.find(t => t.name === "Clients")!;
+      table.columns = table.columns.slice(0, 2);
+      useStore.setState({ schema });
+    });
+    const header = page.locator('.grid-head-cell[data-column="Name"]');
+    const width = () => header.evaluate(el => el.offsetWidth);
+    const before = await width();
+    expect(before).toBeGreaterThan(960);
+    await header.press("Alt+ArrowRight");
+    expect.soft(await width()).toBe(before + 16);
+    await header.press("Alt+0");
+    const grip = (await header.locator(".column-grip").boundingBox())!;
+    const x = grip.x + grip.width / 2;
+    const y = grip.y + grip.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 15, y);
+    expect.soft(await width()).toBeCloseTo(before + 15, 0);
+    await page.mouse.move(x - 20, y);
+    await page.mouse.up();
+    expect(await width()).toBeCloseTo(before - 20, 0);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await header.press("Alt+0");
+    expect(await width()).toBeLessThan(960);
+    const handle = (await header.locator(".column-grip").boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(1400, handle.y);
+    await page.mouse.up();
+    expect(await width()).toBe(960);
+    await header.press("Alt+ArrowRight");
+    expect(await width()).toBe(960);
+  });
+
+  test("Option and the physical zero key reset column width", async ({ page }) => {
+    const header = page.locator('.grid-head-cell[data-column="Name"]');
+    const width = await header.evaluate(el => el.offsetWidth);
+    await header.press("Alt+ArrowRight");
+    expect(await header.evaluate(el => el.offsetWidth)).toBe(width + 16);
+    await header.dispatchEvent("keydown", { key: "º", code: "Digit0", altKey: true });
+    expect(await header.evaluate(el => el.offsetWidth)).toBe(width);
+  });
+
+  for (const zoom of [1, 2]) {
+    test(`arrows clear the sticky ID at zoom ${zoom}`, async ({ page }) => {
+      if (zoom !== 1) {
+        await page.evaluate(value => localStorage.setItem("slabbase.zoom.v1", String(value)), zoom);
+        await page.reload();
+      }
+      await selectTable(page, "Invoices");
+      const grid = page.getByTestId("grid-scroll");
+      await grid.focus();
+      const offsets: number[] = [];
+      for (const direction of ["ArrowRight", "ArrowLeft"]) {
+        for (let i = 0; i < 9; i++) {
+          await page.keyboard.press(direction);
+          offsets.push(await grid.evaluate(el => {
+            const cell = el.querySelector(".grid-cell.focused")!.getBoundingClientRect();
+            const id = el.querySelector(".id-header")!.getBoundingClientRect();
+            const bounds = el.getBoundingClientRect();
+            return Math.max(Math.abs(id.left - bounds.left), id.right - cell.left, cell.right - bounds.right);
+          }));
+        }
+      }
+      expect(Math.max(...offsets)).toBeLessThanOrEqual(1);
+    });
+  }
+
+  test("integrity rerun returns focus and Escape closes appearance first", async ({ page }) => {
+    const button = page.locator(".integrity-button");
+    await button.click();
+    const details = page.locator(".integrity-popover");
+    await expect(details).toBeVisible();
+    await page.getByTestId("appearance-button").press("Enter");
+    await expect(page.getByTestId("appearance-popover")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("appearance-popover")).toHaveCount(0);
+    await expect(details).toBeVisible();
+    const call = await pauseFixtureCall(page, "integrityCheck");
+    await details.getByText("Run Again").click();
+    await call.started();
+    await page.keyboard.press("Escape");
+    await expect(button).toBeFocused();
+    await call.release();
+    await expect(button).toContainText("Integrity OK");
+  });
+
+  test("pending resize extends the canvas through the dimension guide", async ({ page }) => {
+    await page.getByRole("tab", { name: "Form" }).click();
+    const item = page.locator(".studio-item").last();
+    await item.click();
+    const box = (await item.locator(".resize-handle.s").boundingBox())!;
+    await page.mouse.move(box.x + 3, box.y + 3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 3, box.y + 220, { steps: 5 });
+    const bottom = await page.locator(".resize-guide-box span").evaluate(el =>
+      el.getBoundingClientRect().bottom - el.closest(".canvas")!.getBoundingClientRect().bottom);
+    await page.mouse.up();
+    expect(bottom).toBeLessThanOrEqual(0);
+  });
+
+  test("preview respects a shorter portal and shows all stored columns", async ({ page }) => {
+    const expected = await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = structuredClone(useStore.getState().schema!);
+      const portal = schema.layouts[0].items.find(i => i.kind.kind === "portal")!;
+      Object.assign(portal.kind, { rows: 1, columns: [] });
+      const relation = schema.relations.find(r => r.name === portal.kind.relation)!;
+      const child = schema.tables.find(t => t.name === relation.child_table)!;
+      const columns = child.columns.filter(c => !["lookup", "formula"].includes(c.ty.kind));
+      child.columns.push(
+        { ...columns[0], id: "extra", name: "Reference", ty: { kind: "text" } },
+        { ...columns[0], id: "calc", name: "Computed", ty: { kind: "formula", expression: "1" } },
+      );
+      useStore.setState({ schema });
+      return [...columns.map(c => c.name), "Reference"];
+    });
+    await page.getByRole("tab", { name: "Form" }).click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.locator(".preview-item tbody tr")).toHaveCount(1);
+    await expect(page.locator(".preview-item th")).toHaveText(expected);
+  });
+
+  test("computed portal headers align with their displayed values", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    await page.locator('.grid-cell[data-column="Number"]').first().click();
+    const computed = page.locator(".portal-grid-head .computed").last();
+    await expect(computed).toHaveClass(/numeric/);
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = structuredClone(useStore.getState().schema!);
+      const line = schema.tables.find(t => t.name === "Line Items")!;
+      line.columns.find(c => c.name === "Description")!.ty = { kind: "formula", expression: '"Text"' };
+      useStore.setState({ schema });
+    });
+    const title = page.locator(".portal-grid-head .computed").filter({ hasText: "Description" });
+    await expect(title).toBeVisible();
+    await expect(title).not.toHaveClass(/numeric/);
+  });
+});
+
+test.describe("dialog lifetime", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "run once at laptop size");
+    await boot(page);
+  });
+
+  test("late import completion leaves a reopened import intact", async ({ page }) => {
+    await mockImport(page);
+    const apply = await validatedImport(page);
+    const write = await pauseFixtureCall(page, "applyImport");
+    await apply.click();
+    await write.started();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("import-dialog").waitFor({ state: "detached" });
+    const next = await validatedImport(page);
+    await write.release();
+    await expect(page.getByTestId("toast")).toContainText("Imported 1 row");
+    await settle(page);
+    await expect(next).toBeEnabled();
+  });
+
+  test("refresh failure after import reports that the write committed", async ({ page }) => {
+    await mockImport(page);
+    const apply = await validatedImport(page);
+    const read = await pauseFixtureCall(page, "getSchema", "SLAB_E_IO");
+    await apply.click();
+    await read.started();
+    await expect(page.getByTestId("import-dialog")).toHaveCount(0);
+    await read.release();
+    await expect(page.getByTestId("toast")).toContainText(/imported.*refresh/i);
+  });
+
+  test("an old PDF cannot put a warning on a different report", async ({ page }) => {
+    await mockPdfExport(page);
+    await page.getByRole("button", { name: "Print or Export PDF" }).click();
+    const write = await pauseFixtureCall(page, "exportTablePdf");
+    await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+    await write.started();
+    await page.getByLabel("Title", { exact: true }).fill("New report");
+    await expect(page.getByRole("button", { name: "Exporting…" })).toBeDisabled();
+    await write.release();
+    await expect(page.getByRole("button", { name: "Export PDF", exact: true })).toBeEnabled();
+    await expect(page.getByText(/PDF stopped/)).toHaveCount(0);
+    await expect(page.getByText(/PDF written/)).toHaveCount(0);
+  });
+
+  test("closing print cannot hide a failed PDF write", async ({ page }) => {
+    await mockPdfExport(page);
+    await page.getByRole("button", { name: "Print or Export PDF" }).click();
+    const write = await pauseFixtureCall(page, "exportTablePdf", "SLAB_E_IO");
+    await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+    await write.started();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("print-dialog")).toHaveCount(0);
+    await write.release();
+    await expect(page.getByTestId("toast")).toContainText("SLAB_E_IO");
+  });
+
+  test("a checkbox keeps its keyboard focus ring through dismissal", async ({ page, browserName }) => {
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    const sheet = page.getByTestId("import-dialog");
+    const box = sheet.getByRole("checkbox").first();
+    await sheet.locator("select").first().focus();
+    await page.keyboard.press(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
+    await expect(box).toBeFocused();
+    const rings = await box.evaluate(async el => {
+      const before = getComputedStyle(el).outlineWidth;
+      const panel = el.closest('[role="dialog"]')!;
+      const closing = new Promise<void>(resolve => {
+        const observer = new MutationObserver(() => {
+          if (!panel.classList.contains("is-closing")) return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(panel, { attributes: true });
+      });
+      panel.querySelector<HTMLButtonElement>(".modal-header button")!.click();
+      await closing;
+      return [before, getComputedStyle(el).outlineWidth];
+    });
+    expect(rings).toEqual(["2px", "2px"]);
+  });
+
+  test("linked labels prefer stored number columns over incidental text", async ({ page }) => {
+    const title = await page.evaluate(async () => {
+      const { titleColumn } = await import("/src/types.ts");
+      const { useStore } = await import("/src/store.ts");
+      const table = structuredClone(useStore.getState().schema!.tables[0]);
+      table.columns[0].name = "Memo";
+      Object.assign(table.columns[1], { name: "Number", ty: { kind: "integer" } });
+      return titleColumn(table)?.name;
+    });
+    expect(title).toBe("Number");
   });
 });

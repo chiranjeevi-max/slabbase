@@ -243,8 +243,9 @@ export async function fixtureCall<T>(
     case "export_form_pdf":
     case "export_table_pdf":
       return undefined as T;
-    case "render_form_html":
     case "render_table_html":
+      return { html: "<p>Fixture table preview</p>", rows: 0, truncated: false } as T;
+    case "render_form_html":
       return "<!doctype html><html><body>Fixture preview</body></html>" as T;
     default:
       return fixtureSchemaCall<T>(state, command, payload);

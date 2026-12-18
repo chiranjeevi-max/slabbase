@@ -68,6 +68,7 @@ export function CreateTableForm({
         Table name
         <input
           className="field-input"
+          required pattern=".*\S.*" title="Enter a table name"
           value={tableName}
           placeholder="Invoice Line Items"
           onChange={(event) => setTableName(event.target.value)}
@@ -206,6 +207,7 @@ export function AddColumnForm({
         Column name
         <input
           className="field-input"
+          required pattern=".*\S.*" title="Enter a column name"
           value={columnForm.name}
           onChange={(event) =>
             setColumnForm({ ...columnForm, name: event.target.value })
@@ -277,6 +279,7 @@ export function CreateRelationForm({
   onDelete,
   setOnDelete,
   integerColumns,
+  addInteger,
   busy,
   setOpen,
   submitRelation,
@@ -292,6 +295,7 @@ export function CreateRelationForm({
   setChildColumn: (name: string) => void;
   onDelete: DeleteAction;
   setOnDelete: (action: DeleteAction) => void;
+  addInteger: () => void;
   integerColumns: Schema["tables"][number]["columns"];
   busy: boolean;
   setOpen: (open: boolean) => void;
@@ -308,6 +312,7 @@ export function CreateRelationForm({
       <p className="form-note">
         A relation adds a real SQLite foreign key on the child column. The column must
         already exist and hold integers.
+        {parentTable && parentTable === childTable && " Choose different parent and child tables."}
       </p>
       <label className="field-label">
         Name
@@ -366,6 +371,11 @@ export function CreateRelationForm({
           ))}
         </select>
       </label>
+      {!integerColumns.length && childTable && (
+        <div className="muted">This table needs an integer column for the link.{" "}
+          <button type="button" className="text-button" onClick={addInteger}>Add Integer Column</button>
+        </div>
+      )}
       <label className="field-label">
         On delete
         <select
@@ -379,7 +389,7 @@ export function CreateRelationForm({
       </label>
       <SchemaFormFooter
         onCancel={() => setOpen(false)}
-        disabled={busy || !childColumn}
+        disabled={busy || !childColumn || parentTable === childTable}
         label={busy ? "Creating…" : "Create relation"}
       />
     </form>

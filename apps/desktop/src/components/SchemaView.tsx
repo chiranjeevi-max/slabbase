@@ -10,7 +10,15 @@ export function SchemaView() {
   const openSchema = useStore((state) => state.openSchema);
   const loadSample = useStore((state) => state.loadSample);
   const busy = useStore((state) => state.busy);
+  const [hovered, setHovered] = useState<string[]>([]);
+  const [focused, setFocused] = useState<string[]>([]);
+  const highlight = hovered.length ? hovered : focused;
   const [selectedTable, setSelectedTable] = useState(activeTable ?? "");
+
+  useEffect(() => {
+    useStore.setState({ schemaSelection: selectedTable });
+    return () => { useStore.setState({ schemaSelection: null }); };
+  }, [selectedTable]);
 
   useEffect(() => {
     if (activeTable) setSelectedTable(activeTable);
@@ -30,6 +38,7 @@ export function SchemaView() {
           <button
             type="button"
             className="button compact"
+            aria-haspopup="dialog"
             onClick={() => openSchema("table")}
           >
             + Table
@@ -48,6 +57,7 @@ export function SchemaView() {
             <button
               type="button"
               className="button primary"
+              aria-haspopup="dialog"
               onClick={() => openSchema("table")}
             >
               New Table
@@ -70,12 +80,13 @@ export function SchemaView() {
     <div className="schema-view">
       <div className="schema-toolbar">
         <span className="toolbar-spacer" />
-        <button type="button" className="button compact" onClick={() => openSchema("table")}>
+        <button type="button" className="button compact" aria-haspopup="dialog" onClick={() => openSchema("table")}>
           + Table
         </button>
         <button
           type="button"
           className="button compact"
+          aria-haspopup="dialog"
           onClick={() => openSchema("column", selectedTable)}
         >
           + Column
@@ -83,6 +94,9 @@ export function SchemaView() {
         <button
           type="button"
           className="button compact"
+          aria-haspopup="dialog"
+          disabled={(schema?.tables.length ?? 0) < 2}
+          title={(schema?.tables.length ?? 0) < 2 ? "Relations require two tables" : undefined}
           onClick={() => openSchema("relation", selectedTable)}
         >
           Add Relation
@@ -93,15 +107,17 @@ export function SchemaView() {
           <SchemaManage
             schema={schema}
             activeTable={selectedTable}
+            highlight={highlight}
+            setHovered={setHovered}
+            setFocused={setFocused}
             onTableSelected={setSelectedTable}
           />
         </section>
         <section className="schema-graph-pane" aria-label="Relation graph">
-          <div className="schema-pane-head">
-            <span>Relation Graph</span>
-            <span className="schema-pane-note">Drag tables to arrange</span>
-          </div>
           <RelationGraph
+            highlight={highlight}
+            setHovered={setHovered}
+            setFocused={setFocused}
             schema={schema}
             activeTable={selectedTable}
             onSelect={setSelectedTable}
