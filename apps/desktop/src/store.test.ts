@@ -9,6 +9,8 @@ vi.mock("./api", async (original) => ({
     closeWorkspace: vi.fn(async () => {}),
     openWorkspace: vi.fn(),
     createWorkspace: vi.fn(),
+    createTable: vi.fn(),
+    workspaceInfo: vi.fn(),
     loadSample: vi.fn(),
     getSchema: vi.fn(),
     integrityCheck: vi.fn(),
@@ -189,6 +191,39 @@ describe("workspace readiness", () => {
     });
     vi.mocked(api.getSchema).mockResolvedValue({ layouts: [], relations: [], tables: [] });
     vi.mocked(api.undoState).mockResolvedValue(useStore.getState().undoState);
+  });
+
+  it.each(["write", "metadata", "selection"])("ignores a table creation after switching during %s", async (stage) => {
+    const table = { id: "old", name: "Orders", columns: [], created_at: 1 };
+    const schema = { tables: [table], layouts: [], relations: [] };
+    const pause = deferred<void>();
+    const started = deferred<void>();
+    const waitAt = async (step: string) => {
+      if (stage !== step) return;
+      started.resolve();
+      await pause.promise;
+    };
+    vi.mocked(api.createTable).mockImplementationOnce(async () => {
+      await waitAt("write");
+      return table;
+    });
+    vi.mocked(api.getSchema).mockImplementationOnce(async () => {
+      await waitAt("metadata");
+      return schema;
+    });
+    vi.mocked(api.workspaceInfo).mockResolvedValue(info);
+    const selectTable = vi.fn(() => waitAt("selection"));
+    useStore.setState({ info, schema, activeTable: table.name, selectTable });
+    const pending = useStore.getState().createTable({ name: table.name, columns: [] });
+    await started.promise;
+    await useStore.getState().closeWorkspace();
+    const next = { tables: [], layouts: [], relations: [] };
+    useStore.setState({ schema: next, info: { ...info, name: "New" }, toast: null });
+    pause.resolve();
+    expect(await pending).toBe(false);
+    expect(selectTable).toHaveBeenCalledTimes(stage === "selection" ? 1 : 0);
+    expect(useStore.getState().schema).toBe(next);
+    expect(useStore.getState().toast).toBeNull();
   });
 
   it.each(["success", "failure"])("ignores a late integrity %s from a closed workspace", async (outcome) => {

@@ -244,7 +244,7 @@ function FormPreview({ table, layout }: { table: Table; layout: Layout }) {
     return () => {
       active = false;
     };
-  }, [table.name, id, revision]);
+  }, [table.name, id, revision, schema?.tables, schema?.relations]);
   if (id === undefined || !bundle || bundle.record.id !== id) {
     return (
       <div className="canvas-empty" role="status">

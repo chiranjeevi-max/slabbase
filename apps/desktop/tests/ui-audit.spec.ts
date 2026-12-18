@@ -5097,6 +5097,26 @@ test.describe("record and form continuity", () => {
     await expect(dirty).toBeVisible();
   });
 
+  test("preview reloads a renamed column on the same record", async ({ page }) => {
+    await page.evaluate(async () => {
+      const { api } = await import("/src/api.ts");
+      // Match the independent snapshots the native IPC boundary returns.
+      const { getSchema, readBundle } = api;
+      api.getSchema = async () => structuredClone(await getSchema());
+      api.readBundle = async (...args) => structuredClone(await readBundle(...args));
+    });
+    await page.getByRole("tab", { name: "Form" }).click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    const field = page.locator(".preview-item").filter({ hasText: "Email" });
+    await expect(field).toContainText("studio@northlight.example");
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      await useStore.getState().renameColumn("Clients", "Email", "Contact address");
+    });
+    await expect(page.locator(".preview-item").filter({ hasText: "Contact address" }))
+      .toContainText("studio@northlight.example");
+  });
+
   test("preview follows workspace undo", async ({ page }) => {
     const cell = page.locator('.grid-cell[data-column="Name"]').first();
     await cell.dblclick();

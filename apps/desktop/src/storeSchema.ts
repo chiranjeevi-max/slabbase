@@ -91,14 +91,19 @@ export function schemaActions({
     redo: () => applyHistory("redo"),
 
     createTable: async (draft) => {
+      const workspace = get().workspaceGeneration;
+      const isCurrent = () => workspace === get().workspaceGeneration;
       try {
         const table = await api.createTable(draft);
+        if (!isCurrent()) return false;
         await refreshMeta();
+        if (!isCurrent()) return false;
         await get().selectTable(table.name);
+        if (!isCurrent()) return false;
         notify("success", `Table ${table.name} created`);
         return true;
       } catch (error) {
-        notifyError(error);
+        if (isCurrent()) notifyError(error);
         return false;
       }
     },
