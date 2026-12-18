@@ -60,6 +60,8 @@ Toolbar geometry:
 - Menus close on Escape and outside pointer down, and Escape returns focus to the trigger without closing the layer underneath. When `⌘K` opens over an open menu, the palette owns Escape and the menu stays open. Opening a menu focuses its first item; the arrow keys, Home, and End move between items, Tab closes the menu, and focus follows the pointer. A keyboard-focused item takes the same fill as a hovered one, and only one item is highlighted at a time.
 - The view switcher is one tab stop. The arrow keys, Home, and End select and focus a view.
 - `⌘K` is a combobox: the input owns focus, names the active option through `aria-activedescendant`, and announces the result count in a polite live region. Escape closes only the palette. Enter that commits an IME composition never runs a result. Undo and redo stay listed while they are available, even in a workspace with no tables.
+- Typing in `⌘K` includes table matches at every width. Only the current query may supply record hits. In Schema, toolbar and palette commands use the same selected table.
+- Arrow navigation reveals the active grid cell on both axes. A focused column header accepts Option–Left and Option–Right in 16px increments. Option–0 or double-clicking the resize handle restores the type-based width. Dragging the handle never sorts.
 - A pointer press makes the pressed grid cell active. Focus that bubbles from a sort header or the inline editor never selects a row, and a new sort clears the active cell. A refresh under the same sort, such as an undo that restores an earlier row, keeps the active cell on its record. When that record is removed, the active cell moves to the first fully visible row if the grid has focus; otherwise the next keyboard focus picks it.
 
 ### Inactive window
@@ -81,13 +83,19 @@ Toolbar geometry:
 
 - Sheets enter in 160ms with `cubic-bezier(0.2, 0, 0, 1)`, moving from `opacity: 0; translateY(-6px) scale(0.985)` to identity. Dismissal completes within 110ms.
 - `⌘K` and popovers enter in 120ms. Dismissal completes within 110ms.
+- The backdrop fades independently behind each sheet. A closing surface becomes inert immediately and stays mounted through its CSS exit. Reopening cancels pending removal. An exiting sheet keeps its last field ring painted as keyboard focus returns to the opener. Toasts stay centered throughout.
+- Row selection is immediate. During a read the inspector identifies the requested record and withholds stale inputs. New fields fade in over 100ms. A reserved status slot shows Saved with a 120ms fade after confirmation and clears on edit. Edited text stays still. Only changed computed values in the current record receive a 240ms fading inset highlight.
+- Form Studio previews snapped dimensions on the canvas and in the inspector as the pointer moves. Release commits a changed size as one undo step. Escape and pointer cancellation discard the preview. The size guide fades out over 100ms.
+- Menu navigation supports arrow keys, Home and End. Escape dismisses the active layer and returns focus to its opener. Tab dismisses menus. Moving the pointer outside an open toolbar menu leaves it open until dismissal or selection.
 - Animate `transform` and `opacity` only.
-- Under `prefers-reduced-motion: reduce`, transitions last at most 40ms and animate opacity only. App zoom and the corresponding layout change take effect in the same frame.
+- Under `prefers-reduced-motion: reduce`, transitions last at most 40ms and animate opacity only. Press scaling and spinner rotation stop. App zoom and the corresponding layout change take effect in the same frame.
 
 ### Text entry
 
 - Inline grid editors and inspector fields set `dir="auto"` so mixed Arabic/Hebrew and Latin text isolate correctly.
 - Enter during IME composition is owned by the input method and never commits or dismisses an editor. Commit resumes after `compositionend`.
+- Escape restores the last committed text without writing on blur. Enter completes single-line edits and Command–Enter completes multiline edits. Inline grid editing returns focus to the grid.
+- Whole-number input must parse completely and fit the safe integer range. Preserve invalid text for correction. A relation editor searches parent titles in keyset pages of 20 or looks up an exact positive ID with an optional `#`. Choices include the ID to distinguish duplicate titles. Enter preserves an untouched relationship. New relations start empty unless the schema supplies a default.
 - Table filtering applies 240ms after typing stops, or immediately on Enter. Escape clears. Leading and trailing spaces are ignored. A sort change never replaces text the user is still typing. The debounce never fires during IME composition; it resumes on `compositionend`.
 - Form Studio shows `Unsaved` while the draft differs from the saved layout. A dirty draft survives leaving Form view, switching tables, and the compact-window notice, and is restored with `Unsaved` on return; saving clears it. `New Form` asks before discarding a dirty draft, and so does choosing the saved layout over an unsaved new form. When no item is selected, the form inspector shows a prompt to select one.
 - Date-only values round-trip as stored `YYYY-MM-DD` strings in every timezone; rendering never constructs a local `Date` for a calendar-only value.
@@ -108,6 +116,8 @@ Toolbar geometry:
 ### Schema management
 
 - The active table name is a 15px semibold title that is borderless at rest and shows a control border on hover/focus. Select the active table from the relation graph; the schema manager uses the active table name as its title.
+- Dragging nodes and panning the background are separate gestures. Zoom and Fit change the viewport. Arrange resets the positions. Hover or keyboard focus connects the highlighted relationship rows, nodes and paths.
+- With no table, disable column and relation setup. A relation without an eligible child key offers an integer column. Table and column names require visible text.
 - One `INDEX` label sits above the checkbox column; each checkbox keeps an `Index <column>` accessible name.
 - Column names are borderless at rest and show a control border on hover/focus. Schema rows are 34px.
 - `Delete Table…` and `Delete relation …` are neutral at rest and danger on hover. The destructive confirmation remains.
@@ -117,7 +127,10 @@ Toolbar geometry:
 
 - The inspector shows only the record that is currently selected. A read that resolves after a table switch or a newer selection is discarded, and a pending row selection is cancelled by a table switch.
 - Double-clicking another row while the inspector is open loads that row into the inspector.
-- A New Record draft owns the inspector until it is saved or cancelled. Grid focus, a delayed single click, and double-click editing must leave the draft values and record selection intact.
+- A visible New Record draft owns the inspector. Grid focus, a delayed single click, and double-click editing must leave its values intact. Hiding the inspector allows row selection again. Keep edits in memory by table and column ID across view and table switches. New Record resumes a hidden draft. Focus the first field on creation and the last edited field on resume. Tab stays inside compact draft sheets.
+- Cancel discards the active record draft. Creation clears the submitted draft after storage confirms the write. Closing the workspace clears all drafts and graph positions.
+- With an active form draft, toolbar, menu, palette and keyboard Undo and Redo operate on up to 80 local changes. Exhausting this history never undoes data. Focused text keeps native undo. The audit drawer uses workspace history.
+- Form Studio allows the palette to collapse. Arrow keys move the selected item on the layout grid. Resize guides show the pending bounds and release commits a single edit. Read-only Preview uses the selected or first loaded record and up to five rows per portal.
 - Unsaved Form Studio edits survive a schema refresh, including one caused by the user's own save.
 - A first save attaches the assigned layout ID to the draft and keeps edits made while the save was pending. Reopening Form before it finishes still shows `Saving…` and prevents a second submission. Selecting another form keeps that form active when an earlier save completes.
 - Returning to a saved layout while its write is in progress still shows `Saving…`, even after starting and discarding a new form. Other forms remain editable and saveable. Workspace Undo and Redo are unavailable until all form writes settle.
@@ -134,6 +147,13 @@ Toolbar geometry:
 - Once a newer read starts for the same record, an older read cannot clear that record's inspector.
 - Snap previews use the same grid position and size as the final drop. The inspector and canvas share the layout's row and height limits.
 - When a portal switches to another relation, its column list resets to the new child table's defaults.
+
+### Verification, import and reports
+
+- A pending record selection identifies the requested row. A later response cannot replace newer input or report that uncommitted typing was saved.
+- Integrity begins at `Check Integrity`, shows progress and allows retry. Only a completed check for the current workspace supplies a result and its timestamp. Audit history buttons include the action when available.
+- Import keeps inference and batch controls under Advanced. CSV options disappear for JSON. A change to source options clears preview and validation. Mapping and target changes invalidate validation. Only a nonempty, fully valid report without issues enables import. A dismissed dialog cannot supply the next preview.
+- Print distinguishes a record ID from a table row count and reflects filtering. A change to scope, layout, options or query invalidates the proof and any pending preview. Table PDF export requires a known count at or below 25,000 rows. Record-only choices appear only for record reports.
 
 ### Scroll surfaces
 
@@ -183,7 +203,7 @@ Component CSS uses semantic variables only. Literal colors live in `apps/desktop
 | Text | `--text-primary`, `--text-secondary`, `--text-tertiary`, `--text-on-accent`, `--text-on-danger` |
 | Accent | `--accent`, `--accent-hover`, `--accent-soft`, `--accent-ring`, `--accent-text`, `--accent-on-solid`, `--accent-foreground` |
 | Geometry | `--toolbar-h`, `--subtoolbar-h`, `--statusbar-h`, `--sidebar-row-h`, `--grid-header-h`, `--row-h`, `--sidebar-w`, `--inspector-w` |
-| Motion | `--ease`, `--motion-sheet-in`, `--motion-sheet-out`, `--motion-popover-in`, `--motion-popover-out`, `--motion-reduced` |
+| Motion | `--ease`, `--motion-sheet-in`, `--motion-sheet-out`, `--motion-popover-in`, `--motion-popover-out`, `--motion-exit`, `--motion-feedback`, `--motion-detail`, `--motion-calculation`, `--motion-reduced` |
 
 ### Theme resolution
 
@@ -240,6 +260,13 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 
 | Rule | Playwright check |
 | --- | --- |
+| Editing safety | `Escape cancels grid and inspector writes and Enter restores grid focus`, `a late write cannot erase newer text or label it saved` |
+| Draft ownership | `record drafts survive switching views and tables until cancelled`, `a compact draft traps Tab and restores its values and focus`, `one undo restores a removed form item without undoing data` |
+| Search and relationships | `search never activates the previous term`, `relationship fields search labels and reject fractional IDs`, `a relation can be set by ID, cancelled and reopened by label` |
+| Grid and design tools | `column edges resize without sorting and reset on double click`, `keyboard navigation keeps the whole active cell in view`, `studio preview shows record data and arrows nudge the design`, `schema keyboard and pointer targets agree` |
+| Relationship and history safety | `a grid relationship can be cancelled or chosen without opening the inspector`, `long audit actions keep both history controls inside the drawer` |
+| Import | `import keeps advanced settings out of the initial choice`, `CSV changes after validation require another preview` |
+| Report scope and status | `integrity starts unchecked and print changes invalidate proof`, `save confirmation clears on edit and delayed proof cannot replace new scope` |
 | Shell fits viewport | `shell has no viewport overflow` |
 | Chrome containment and scroll width | `chrome containers stay contained` |
 | Clipped text and sibling overlap | `chrome text and spacing are clean` |
@@ -250,7 +277,8 @@ Appearance preferences persist in `localStorage` under `slabbase.appearance.v1` 
 | Focus rings and trap | `focus rings follow keyboard intent` |
 | Inactive window tint | `window blur neutralizes active tints` |
 | Context menu clamping | `context menu clamps and dismisses` |
-| Reduced motion | `reduced motion collapses surfaces` |
+| Motion, resize, feedback and focus | `motion and polish`, `context menu clamps and dismisses`, `every overlay returns focus to its opener after Escape` |
+| Reduced motion | `reduced motion collapses surfaces`, `dismissal fades the scrim and releases focus`, `overlay behavior follows viewport budgets` |
 | Dark luminance and bevels | `dark surfaces step and bevel` |
 | Glass surfaces and native tokens | `glass keeps chrome translucent and grids opaque` |
 | Accent hex follows the resolved theme | `accent hex follows the resolved theme` |

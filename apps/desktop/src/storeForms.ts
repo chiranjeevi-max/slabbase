@@ -11,6 +11,30 @@ export function activeFormDraft(state: AppStore) {
   return state.formDrafts[draftKey(state)];
 }
 
+export function formHistory(state: AppStore) {
+  return state.view === "form" && !state.auditOpen ? activeFormDraft(state) : undefined;
+}
+
+// Layout edits are local until Save Form. Never fall through to a database
+// undo when the active draft's history is exhausted.
+export function stepFormHistory(state: AppStore, direction: "undo" | "redo") {
+  const draft = formHistory(state);
+  if (!draft) return null;
+  const { past = [], future = [], layout } = draft;
+  const undo = direction === "undo";
+  const next = (undo ? past : future).at(-1);
+  if (!next) return {};
+  const saved = state.schema?.layouts.find((item) => item.id === next.id);
+  const updated: FormDraft = {
+    ...draft,
+    layout: next,
+    clean: next === saved,
+    past: undo ? past.slice(0, -1) : [...past, layout],
+    future: undo ? [...future, layout] : future.slice(0, -1),
+  };
+  return { formDrafts: { ...state.formDrafts, [draftKey(state)]: updated } };
+}
+
 export function isSavingLayout(state: AppStore, layout: Layout): boolean {
   // Saved IDs are unique across the workspace. New forms have only a draft token.
   const token = activeFormDraft(state)?.token;
@@ -29,6 +53,7 @@ function finishSave(state: AppStore, key: string, snapshot: FormDraft, saved?: L
   if (draft.layout !== snapshot.layout) {
     formDrafts[`${saved.table}|${saved.id}`] = {
       token: draft.token,
+      past: [saved],
       layout: { ...draft.layout, id: saved.id, updated_at: saved.updated_at },
     };
   }
@@ -58,8 +83,10 @@ export function formActions({
       if (layout === null) {
         delete formDrafts[key];
       } else {
-        const token = mode === "edit" ? formDrafts[key]?.token : undefined;
-        formDrafts[key] = { token: token ?? Symbol(), layout };
+        const previous = mode === "edit" ? formDrafts[key] : undefined;
+        const base = previous?.layout ?? state.schema?.layouts.find((item) => item.id === layout.id);
+        const past = base ? [...(previous?.past ?? []), base].slice(-80) : [];
+        formDrafts[key] = { token: previous?.token ?? Symbol(), layout, past };
       }
       set({ formDrafts });
     },

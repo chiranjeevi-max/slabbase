@@ -36,6 +36,13 @@ export function recordActions({
 > {
   let latestBundleRequest = 0;
 
+  const clearDraft = (tableId: string | undefined) => {
+    if (!tableId) return;
+    const recordDrafts = { ...get().recordDrafts };
+    delete recordDrafts[tableId];
+    set({ recordDrafts });
+  };
+
   const loadBundle = async (table: string, id: number, token: number) => {
     const request = ++latestBundleRequest;
     const isCurrent = () => {
@@ -112,7 +119,8 @@ export function recordActions({
 
     selectRow: async (id, intent = "inspect") => {
       const state = get();
-      if (!state.activeTable || state.creating) return;
+      if (!state.activeTable || (state.creating && state.inspectorOpen)) return;
+      if (state.creating) get().closeRecord();
       if (intent === "highlight") {
         set({ selectedId: id });
         return;
@@ -133,6 +141,7 @@ export function recordActions({
       // selectTable also brings an already-active table back to Table view,
       // the only view that renders the record inspector.
       await get().selectTable(table);
+      if (get().creating) get().closeRecord();
       await get().selectRow(id);
     },
 
@@ -172,7 +181,11 @@ export function recordActions({
       });
     },
 
-    cancelCreate: () => set({ creating: false }),
+    cancelCreate: () => {
+      const state = get();
+      clearDraft(state.schema?.tables.find((item) => item.name === state.activeTable)?.id);
+      get().closeRecord();
+    },
 
     updateCell: async (table, id, column, value) => {
       try {
@@ -197,13 +210,16 @@ export function recordActions({
       const token = inspectorRequest.token;
       try {
         const record = await api.insertRow(table, values);
+        if (state.workspaceGeneration !== get().workspaceGeneration) return true;
+        const tableId = state.schema?.tables.find((item) => item.name === table)?.id;
+        if (tableId && state.recordDrafts[tableId] === get().recordDrafts[tableId]) clearDraft(tableId);
         const [undoState, info] = await Promise.all([api.undoState(), api.workspaceInfo()]);
+        if (state.workspaceGeneration !== get().workspaceGeneration) return true;
         if (get().activeTable !== table || token !== inspectorRequest.token) {
           // The user moved to another table or selected another row while the
           // insert was in flight. Commit the row, refresh what is on screen,
           // but do not hijack the inspector.
           set({
-            creating: false,
             undoState,
             info: info ?? get().info,
             saveTick: get().saveTick + 1,

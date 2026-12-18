@@ -12,15 +12,21 @@ import type { Column, Table } from "../bindings";
 import { api } from "../api";
 import { DENSITY_ROW_HEIGHT } from "../appearance";
 import { appliedFilterText, exportQuery, filterColumnFor, rowTotal, useStore } from "../store";
+import { usePresence } from "../presence";
 import { useMenuKeyboard } from "../focus";
 import { confirmDestructive } from "../native";
-import { cellText, columnTypeGlyph, isComputedColumn, isNull, isNumericColumn } from "../types";
+import { cellText, columnTypeGlyph, isComputedColumn, isLongField, isNull, isNumericColumn } from "../types";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { FieldInput } from "./FieldInput";
 import { Icon } from "./Icons";
 
 const HEADER_HEIGHT = 28;
-const MIN_COLUMN_WIDTH = 200;
+function columnTrack(column: Column) {
+  if (isLongField(column)) return "minmax(228px, 1.6fr)";
+  if (column.ty.kind === "integer" || column.ty.kind === "boolean") return "minmax(96px, 0.6fr)";
+  if (column.ty.kind === "text") return "minmax(184px, 1fr)";
+  return "minmax(144px, 0.8fr)";
+}
 
 export function DataGrid() {
   const schema = useStore((state) => state.schema);
@@ -68,7 +74,7 @@ export function DataGrid() {
         <h2>No table selected</h2>
         <p>Choose a table in the sidebar, or create one to begin.</p>
         <div className="empty-actions">
-          <button type="button" className="button primary" onClick={() => openSchema("table")}>
+          <button type="button" className="button primary" aria-haspopup="dialog" onClick={() => openSchema("table")}>
             New Table
           </button>
         </div>
@@ -104,6 +110,7 @@ export function DataGrid() {
 
       {contextMenu && (
         <ContextMenu
+          key={`${contextMenu.id}:${contextMenu.x}:${contextMenu.y}`}
           x={contextMenu.x}
           y={contextMenu.y}
           onClose={() => setContextMenu(null)}
@@ -207,6 +214,11 @@ function useGridViewport(rowHeight: number) {
     // A double-click must reach the cell before the inspector opens and
     // narrows the grid, otherwise horizontally scrolled columns move between
     // the two clicks and the edit never starts.
+    if (useStore.getState().inspectorOpen) {
+      selectTimer.current = null;
+      void selectRow(id);
+      return;
+    }
     selectTimer.current = window.setTimeout(() => {
       selectTimer.current = null;
       if (useStore.getState().selectedId === id) void selectRow(id);
@@ -279,10 +291,13 @@ function GridViewport({
   const totalRows = useStore(rowTotal);
   const updateCell = useStore((state) => state.updateCell);
   const pointerFocus = useRef(false);
+  const [widths, setWidths] = useState<Record<string, number>>({});
   const gridTemplate = useMemo(
-    () =>
-      `56px ${columns.map(() => `minmax(${MIN_COLUMN_WIDTH}px, 1fr)`).join(" ")}`.trim(),
-    [columns],
+    () => "56px " + columns.map((column) => {
+      const width = widths[column.id];
+      return width ? width + "px" : columnTrack(column);
+    }).join(" "),
+    [columns, widths],
   );
 
   const {
@@ -302,6 +317,15 @@ function GridViewport({
     scrollTop,
     viewportHeight,
   } = viewport;
+
+  useEffect(() => { refreshOverflow(); }, [gridTemplate, refreshOverflow]);
+
+  const finishEdit = () => {
+    setEditing(null);
+    if (document.activeElement === document.body || scrollRef.current?.contains(document.activeElement)) {
+      scrollRef.current?.focus({ preventScroll: true });
+    }
+  };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (editing || !active) return;
@@ -328,6 +352,14 @@ function GridViewport({
       const direction = event.key === "ArrowRight" ? 1 : -1;
       const nextColumn = Math.max(0, Math.min(columns.length - 1, active.column + direction));
       setActive({ ...active, column: nextColumn });
+      const grid = event.currentTarget;
+      const cell = document.getElementById(`grid-cell-${active.id}-${nextColumn}`);
+      if (cell) {
+        const bounds = grid.getBoundingClientRect();
+        const target = cell.getBoundingClientRect();
+        if (target.right > bounds.right) grid.scrollLeft += target.right - bounds.right;
+        else if (target.left < bounds.left) grid.scrollLeft += target.left - bounds.left;
+      }
     } else if (event.key === "Enter") {
       const record = rows.find((candidate) => candidate.id === active.id);
       const column = columns[active.column];
@@ -401,6 +433,7 @@ function GridViewport({
           columns={columns}
           scrollTop={scrollTop}
           gridTemplate={gridTemplate}
+          resize={(id, width) => setWidths((current) => ({ ...current, [id]: width }))}
           semantic={rows.length > 0}
         />
 
@@ -490,7 +523,7 @@ function GridViewport({
                           autoFocus
                           column={column}
                           value={value}
-                          onCancel={() => setEditing(null)}
+                          onCancel={finishEdit}
                           onCommit={async (next) => {
                             const ok = await updateCell(
                               table.name,
@@ -498,7 +531,7 @@ function GridViewport({
                               column.name,
                               next,
                             );
-                            if (ok) setEditing(null);
+                            if (ok) finishEdit();
                             return ok;
                           }}
                         />
@@ -603,13 +636,16 @@ function GridHeader({
   columns,
   scrollTop,
   gridTemplate,
+  resize,
   semantic,
 }: {
   columns: Column[];
   scrollTop: number;
   gridTemplate: string;
+  resize: (id: string, width: number) => void;
   semantic: boolean;
 }) {
+  const drag = useRef<{ id: number; x: number; width: number; zoom: number } | null>(null);
   const sortSpec = useStore((state) => state.sort[0]);
   const setSort = useStore((state) => state.setSort);
 
@@ -657,12 +693,37 @@ function GridHeader({
             data-numeric={numeric ? "true" : "false"}
             data-type={column.ty.kind}
             onClick={() => void setSort(column.name)}
+            onKeyDown={(event) => {
+              if (!event.altKey || !["ArrowLeft", "ArrowRight", "0"].includes(event.key)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const delta = event.key === "ArrowRight" ? 16 : -16;
+              resize(column.id, event.key === "0" ? 0 : Math.max(88, Math.min(960, event.currentTarget.offsetWidth + delta)));
+            }}
             title={`Sort by ${column.name} · ${kindLabel(column)}`}
           >
             <span className="type-glyph" aria-hidden="true">
               {columnTypeGlyph(column.ty)}
             </span>
             <span className="column-name">{column.name}</span>
+            <span className="column-grip" aria-hidden="true" title="Drag to resize · Double-click to reset"
+              onPointerDown={(event) => {
+                if (event.button !== 0 || drag.current) return;
+                event.preventDefault();
+                const header = event.currentTarget.parentElement!;
+                const width = header.offsetWidth;
+                drag.current = { id: event.pointerId, x: event.clientX, width, zoom: header.getBoundingClientRect().width / width };
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event) => {
+                const start = drag.current;
+                if (!start || start.id !== event.pointerId) return;
+                resize(column.id, Math.max(88, Math.min(960, start.width + (event.clientX - start.x) / start.zoom)));
+              }}
+              onLostPointerCapture={() => { drag.current = null; }}
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={() => resize(column.id, 0)}
+            />
             <Icon
               name={
                 sorted
@@ -705,6 +766,8 @@ function GridToolbar({
   const beginCreate = useStore((state) => state.beginCreate);
   const [compactMenuOpen, setCompactMenuOpen] = useState(false);
   const [composing, setComposing] = useState(false);
+  const compactMenu = usePresence(compactMenuOpen);
+  const exportMenu = usePresence(exportOpen);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const exportButtonRef = useRef<HTMLButtonElement>(null);
   const compactAnchorRef = useRef<HTMLDivElement>(null);
@@ -806,6 +869,7 @@ function GridToolbar({
       <button
         type="button"
         className="button compact desktop-only"
+        aria-haspopup="dialog"
         onClick={() => openSchema("column")}
       >
         + Column
@@ -822,8 +886,8 @@ function GridToolbar({
           Export
           <Icon name="chevronDown" size={10} />
         </button>
-        {exportOpen && (
-          <div className="menu" role="menu" onMouseLeave={() => setExportOpen(false)}>
+        {exportMenu.mounted && (
+          <div ref={exportMenu.ref} className={`menu ${exportMenu.className}`} inert={exportMenu.closing} role="menu">
             <button type="button" role="menuitem" onClick={() => void exportTable("csv")}>
               CSV
             </button>
@@ -849,11 +913,12 @@ function GridToolbar({
         >
           <Icon name="more" size={15} />
         </button>
-        {compactMenuOpen && (
+        {compactMenu.mounted && (
           <div
-            className="menu"
+            ref={compactMenu.ref}
+            className={`menu ${compactMenu.className}`}
+            inert={compactMenu.closing}
             role="menu"
-            onMouseLeave={() => setCompactMenuOpen(false)}
           >
             <button
               type="button"

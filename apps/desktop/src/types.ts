@@ -163,7 +163,8 @@ export function parseInput(column: Column, raw: string): Value | null {
       return { Select: trimmed };
     case "integer": {
       if (trimmed.trim() === "") return "Null";
-      const value = Number.parseInt(trimmed, 10);
+      if (!/^[+-]?\d+$/.test(trimmed.trim())) return null;
+      const value = Number(trimmed);
       if (!Number.isFinite(value) || !Number.isSafeInteger(value)) return null;
       return { Integer: value };
     }
@@ -213,6 +214,13 @@ export function inputText(column: Column, value: Value | null | undefined): stri
     default:
       return valueText(value);
   }
+}
+
+export function titleColumn(table: Table) {
+  const texts = table.columns.filter((column) => column.ty.kind === "text");
+  return ["number", "name", "title", "description"]
+    .map((name) => texts.find((column) => column.name.toLowerCase() === name))
+    .find(Boolean) ?? texts[0];
 }
 
 export function recordTitle(table: Table | undefined, record: SlabRecord): string {

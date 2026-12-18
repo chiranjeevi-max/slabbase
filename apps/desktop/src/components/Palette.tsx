@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SearchHit } from "../bindings";
 import { api, isCancelledError } from "../api";
 import { useFocusTrap } from "../focus";
@@ -18,26 +18,28 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
   const setOpen = useStore((state) => state.setPaletteOpen);
   const notify = useStore((state) => state.notify);
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [result, setResult] = useState<{ term: string; hits: SearchHit[] } | null>(null);
+  const searching = Boolean(query.trim() && result?.term !== query.trim());
+  const hits = searching ? [] : result?.hits ?? [];
   const [index, setIndex] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const activeRowRef = useRef<HTMLButtonElement>(null);
-  const presence = usePresence(open, 110);
+  const presence = usePresence(open, dialogRef);
   useFocusTrap(open, dialogRef, presence.mounted);
 
-  useEffect(() => {
-    if (!open) {
+  useLayoutEffect(() => {
+    if (open || !presence.mounted) {
       setQuery("");
-      setHits([]);
+      setResult(null);
       setIndex(0);
     }
-  }, [open]);
+  }, [open, presence.mounted]);
 
   useEffect(() => {
     if (!open) return;
     const term = query.trim();
     if (term.length === 0) {
-      setHits([]);
+      setResult(null);
       return;
     }
     let cancelled = false;
@@ -46,10 +48,11 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
       api
         .search(term, 8)
         .then((results) => {
-          if (!cancelled) setHits(results);
+          if (!cancelled) setResult({ term, hits: results });
         })
         .catch((error) => {
           if (cancelled) return;
+          setResult({ term, hits: [] });
           if (isCancelledError(error)) return;
           notify("error", errorText(error));
         });
@@ -62,10 +65,13 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
 
   const schema = useStore((state) => state.schema);
   const activeTable = useStore((state) => state.activeTable);
+  const schemaSelection = useStore((state) => state.view === "schema" ? state.schemaSelection : null);
+  const target = schema?.tables.some((table) => table.name === schemaSelection) ? schemaSelection : activeTable;
+  const showTables = showTableNavigation || query.trim().length > 0;
   const undoState = useUndoState();
   const commands = useMemo(
-    () => paletteCommands(schema, activeTable, undoState, showTableNavigation),
-    [schema, activeTable, undoState, showTableNavigation],
+    () => paletteCommands(schema, target, undoState, showTables),
+    [schema, target, undoState, showTables],
   );
 
   useEffect(() => {
@@ -100,7 +106,8 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
 
   return (
     <div
-      className={`palette-backdrop ${presence.closing ? "is-closing" : ""}`}
+      className={`palette-backdrop ${presence.className}`}
+      inert={presence.closing}
       onMouseDown={() => setOpen(false)}
     >
       <div
@@ -153,7 +160,7 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
           <span className="palette-esc">esc</span>
         </div>
         <span className="sr-only" role="status">
-          {total === 0 ? "No results" : `${total} ${total === 1 ? "result" : "results"}`}
+          {searching ? "Searching…" : total === 0 ? "No results" : `${total} ${total === 1 ? "result" : "results"}`}
         </span>
         <div
           className="palette-results"
@@ -215,7 +222,8 @@ export function Palette({ showTableNavigation }: { showTableNavigation: boolean 
               })}
             </div>
           )}
-          {total === 0 && (
+          {searching && total === 0 && <div className="palette-empty">Searching…</div>}
+          {!searching && total === 0 && (
             <div className="palette-empty">
               <Icon name="search" size={18} />
               <p>No records or commands match “{query}”.</p>
@@ -271,7 +279,7 @@ function paletteCommands(
       ? [
           {
             id: "undo",
-            label: "Undo last change",
+            label: undoState.undo_label === "form edit" ? "Undo form edit" : "Undo last change",
             hint: "⌘Z",
             run: () => void state.undo(),
           },
@@ -281,7 +289,7 @@ function paletteCommands(
       ? [
           {
             id: "redo",
-            label: "Redo last change",
+            label: undoState.redo_label === "form edit" ? "Redo form edit" : "Redo last change",
             hint: "⇧⌘Z",
             run: () => void state.redo(),
           },
@@ -304,13 +312,13 @@ function paletteCommands(
           {
             id: "form",
             label: "Open Form Studio",
-            hint: "",
+            hint: "⌘2",
             run: () => state.setView("form"),
           },
           {
             id: "inspector",
             label: "Toggle Inspector",
-            hint: "",
+            hint: "⌥⌘I",
             run: () => state.toggleInspector(),
           },
         ]
@@ -325,13 +333,13 @@ function paletteCommands(
     {
       id: "schema",
       label: "Open Relations & Schema",
-      hint: "",
+      hint: "⌘3",
       run: () => state.setView("schema"),
     },
     {
       id: "audit",
       label: "Audit Log",
-      hint: "",
+      hint: "⌘4",
       run: () => void state.openAudit(),
     },
     {
@@ -346,7 +354,7 @@ function paletteCommands(
             id: "new-relation",
             label: "New relation",
             hint: "",
-            run: () => state.openSchema("relation"),
+            run: () => state.openSchema("relation", activeTable ?? undefined),
           },
         ]
       : []),
@@ -364,7 +372,7 @@ function paletteCommands(
     {
       id: "appearance",
       label: "Appearance…",
-      hint: "",
+      hint: "⌘,",
       run: () => state.setAppearanceOpen(true),
     },
   ];

@@ -1,7 +1,7 @@
 import { EMPTY_WORKSPACE, firstEditableColumn, layoutFor, workspaceActions } from "./storeWorkspace";
 import { schemaActions } from "./storeSchema";
 import { recordActions } from "./storeRecords";
-import { formActions } from "./storeForms";
+import { formActions, formHistory } from "./storeForms";
 import { create } from "zustand";
 import { api, SlabError } from "./api";
 import { createRowView, EMPTY_ROW_VIEW, pageQuery } from "./rowView";
@@ -125,7 +125,10 @@ export const useStore = create<AppStore>((set, get) => {
       }
       get().closeRecord();
       set({ activeLayoutId: layoutFor(state.schema, table)?.id ?? null, view: "table" });
-      await rows.changeQuery({ activeTable: table });
+      const loading = rows.changeQuery({ activeTable: table });
+      const target = state.schema?.tables.find((item) => item.name === table);
+      if (target && state.recordDrafts[target.id]) get().beginCreate();
+      await loading;
     },
 
     selectLayout: (id) => {
@@ -208,7 +211,14 @@ export const useStore = create<AppStore>((set, get) => {
 export function useUndoState(): UndoState {
   const undo = useStore((state) => state.undoState);
   const saving = useStore((state) => state.pendingFormSaves.length > 0);
-  return saving ? { ...undo, can_undo: false, can_redo: false } : undo;
+  const draft = useStore(formHistory);
+  if (saving) return { ...undo, can_undo: false, can_redo: false };
+  if (!draft) return undo;
+  const depth = draft.past?.length ?? 0;
+  return {
+    depth, can_undo: depth > 0, can_redo: Boolean(draft.future?.length),
+    undo_label: "form edit", redo_label: "form edit",
+  };
 }
 
 if (typeof window !== "undefined") {

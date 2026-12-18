@@ -37,8 +37,11 @@ export function ImportDialog() {
   const [validation, setValidation] = useState<ImportValidationDto | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const request = useRef(0);
   useEffect(() => {
+    request.current++;
     if (!open) return;
+    setPath(null);
     setPreview(null);
     setValidation(null);
     setBusy(false);
@@ -46,18 +49,19 @@ export function ImportDialog() {
   }, [open, activeTable, schema]);
 
   const modalRef = useRef<HTMLDivElement>(null);
-  const presence = usePresence(open, 110);
+  const presence = usePresence(open, modalRef);
   useFocusTrap(open, modalRef, presence.mounted);
 
   if (!presence.mounted) return null;
 
   const chooseFile = async () => {
+    const token = ++request.current;
     const chosen = await openDialog({
       multiple: false,
       directory: false,
       filters: [{ name: "Data", extensions: ["csv", "tsv", "json"] }],
     });
-    if (typeof chosen !== "string") return;
+    if (token !== request.current || typeof chosen !== "string") return;
     setPath(chosen);
     if (chosen.toLowerCase().endsWith(".json")) {
       setFormat("json");
@@ -75,57 +79,73 @@ export function ImportDialog() {
 
   const runPreview = async () => {
     if (!path) return;
+    const token = ++request.current;
+    setPreview(null);
+    setValidation(null);
     setBusy(true);
     try {
       const result = await api.previewImport(path, format, options);
+      if (token !== request.current) return;
       setPreview(result);
       setValidation(null);
       const nextTarget = target || schema?.tables[0]?.name || "";
       setTarget(nextTarget);
-      setMapping(autoMap(schema, result.columns.map((column) => column.name), nextTarget));
+      setMapping(
+        autoMap(
+          schema,
+          result.columns.map((column) => column.name),
+          nextTarget,
+        ),
+      );
     } catch (error) {
-      notify("error", errorText(error));
+      if (token === request.current) notify("error", errorText(error));
     } finally {
-      setBusy(false);
+      if (token === request.current) setBusy(false);
     }
   };
 
   const runValidate = async () => {
     if (!path || !target) return;
+    const token = ++request.current;
+    setValidation(null);
     setBusy(true);
     try {
       const report = await api.validateImport(path, format, target, mapping, options);
-      setValidation(report);
+      if (token === request.current) setValidation(report);
     } catch (error) {
-      notify("error", errorText(error));
+      if (token === request.current) notify("error", errorText(error));
     } finally {
-      setBusy(false);
+      if (token === request.current) setBusy(false);
     }
   };
 
   const runImport = async () => {
-    if (!path || !target) return;
+    if (!path || !target || !canImport(validation)) return;
+    const { workspaceGeneration } = useStore.getState();
+    const token = ++request.current;
     setBusy(true);
     try {
       const summary = await api.applyImport(path, format, target, mapping, options);
+      if (workspaceGeneration !== useStore.getState().workspaceGeneration) return;
       notify(
         "success",
         `Imported ${summary.inserted} row${summary.inserted === 1 ? "" : "s"}${
           summary.skipped ? `, skipped ${summary.skipped}` : ""
         }`,
       );
+      if (token === request.current) setOpen(false);
       await refreshAfterImport();
-      setOpen(false);
     } catch (error) {
-      notify("error", errorText(error));
+      if (token === request.current) notify("error", errorText(error));
     } finally {
-      setBusy(false);
+      if (token === request.current) setBusy(false);
     }
   };
 
   return (
     <div
-      className={`modal-backdrop ${presence.closing ? "is-closing" : ""}`}
+      className={`modal-backdrop ${presence.className}`}
+      inert={presence.closing}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) setOpen(false);
       }}
@@ -141,8 +161,7 @@ export function ImportDialog() {
       >
         <header className="modal-header">
           <div>
-            <span className="eyebrow">Import</span>
-            <h2>Stream in records</h2>
+            <h2>Import Records</h2>
           </div>
           <button
             type="button"
@@ -158,13 +177,21 @@ export function ImportDialog() {
           <span className={preview ? "done" : path ? "current" : ""}>2 · Match</span>
           <span className={validation ? "done" : preview ? "current" : ""}>3 · Import</span>
         </div>
-        <div className="modal-body import-body">
+        <fieldset className="modal-body import-body" disabled={busy}>
           <ImportSource
             path={path}
             format={format}
-            setFormat={setFormat}
+            setFormat={(next) => {
+              setFormat(next);
+              setPreview(null);
+              setValidation(null);
+            }}
             options={options}
-            setOptions={setOptions}
+            setOptions={(next) => {
+              setOptions(next);
+              setPreview(null);
+              setValidation(null);
+            }}
             busy={busy}
             chooseFile={chooseFile}
             runPreview={runPreview}
@@ -185,7 +212,7 @@ export function ImportDialog() {
               runImport={runImport}
             />
           )}
-        </div>
+        </fieldset>
       </div>
     </div>
   );
@@ -230,63 +257,32 @@ function ImportSource({
             <option value="json">JSON</option>
           </select>
         </label>
-        <label className="inline-check">
-          <input
-            type="checkbox"
-            checked={options.hasHeaders}
-            onChange={(event) =>
-              setOptions({ ...options, hasHeaders: event.target.checked })
-            }
-          />
-          First row is headers
-        </label>
-        <label className="compact-field">
-          <span>Delimiter</span>
-          <input
-            className="field-input small"
-            maxLength={2}
-            value={options.delimiter === "\t" ? "\\t" : options.delimiter}
-            onChange={(event) =>
-              setOptions({
-                ...options,
-                delimiter:
-                  event.target.value === "\\t" ? "\t" : event.target.value.slice(0, 1),
-              })
-            }
-          />
-        </label>
-        <label className="compact-field">
-          <span>Infer Rows</span>
-          <input
-            className="field-input small"
-            type="number"
-            min={1}
-            max={100_000}
-            value={options.inferenceLimit}
-            onChange={(event) =>
-              setOptions({
-                ...options,
-                inferenceLimit: Math.max(1, Number(event.target.value) || 1),
-              })
-            }
-          />
-        </label>
-        <label className="compact-field">
-          <span>Batch</span>
-          <input
-            className="field-input small"
-            type="number"
-            min={1}
-            max={10_000}
-            value={options.batchSize}
-            onChange={(event) =>
-              setOptions({
-                ...options,
-                batchSize: Math.max(1, Number(event.target.value) || 1),
-              })
-            }
-          />
-        </label>
+        {format === "csv" && (
+          <>
+            <label className="inline-check">
+              <input
+                type="checkbox"
+                checked={options.hasHeaders}
+                onChange={(event) => setOptions({ ...options, hasHeaders: event.target.checked })}
+              />
+              First row is headers
+            </label>
+            <label className="compact-field">
+              <span>Delimiter</span>
+              <input
+                className="field-input small"
+                maxLength={2}
+                value={options.delimiter === "\t" ? "\\t" : options.delimiter}
+                onChange={(event) =>
+                  setOptions({
+                    ...options,
+                    delimiter: event.target.value === "\\t" ? "\t" : event.target.value.slice(0, 1),
+                  })
+                }
+              />
+            </label>
+          </>
+        )}
         <span className="toolbar-spacer" />
         <button
           type="button"
@@ -294,9 +290,49 @@ function ImportSource({
           disabled={!path || busy}
           onClick={() => void runPreview()}
         >
-          {busy ? "Reading…" : "Preview"}
+          {busy ? "Working…" : "Preview"}
         </button>
       </div>
+      <details className="import-advanced">
+        <summary>Advanced</summary>
+        <div className="import-source-options">
+          <label className="compact-field">
+            <span>Infer Rows</span>
+            <input
+              className="field-input small"
+              type="number"
+              min={1}
+              max={100_000}
+              value={options.inferenceLimit}
+              onChange={(event) =>
+                setOptions({
+                  ...options,
+                  inferenceLimit: Math.max(1, Number(event.target.value) || 1),
+                })
+              }
+            />
+          </label>
+          <label className="compact-field">
+            <span>Batch</span>
+            <input
+              className="field-input small"
+              type="number"
+              min={1}
+              max={10_000}
+              value={options.batchSize}
+              onChange={(event) =>
+                setOptions({
+                  ...options,
+                  batchSize: Math.max(1, Number(event.target.value) || 1),
+                })
+              }
+            />
+          </label>
+          <span className="muted">
+            Infer types from the first rows. Batch controls how many rows are processed at once.
+          </span>
+        </div>
+      </details>
     </div>
   );
 }
@@ -333,8 +369,8 @@ function ImportMatch({
     <>
       <div className="import-summary-line">
         <span>
-          {preview.rowsScanned.toLocaleString()} rows · {preview.columns.length} columns
-          · {preview.format.toUpperCase()}
+          {preview.rowsScanned.toLocaleString()} rows · {preview.columns.length} columns ·{" "}
+          {preview.format.toUpperCase()}
           {preview.inferenceLimited
             ? ` · inferred from first ${preview.inferenceRows.toLocaleString()}`
             : ""}
@@ -437,17 +473,16 @@ function ImportMatch({
           <button
             type="button"
             className="button primary"
-            disabled={busy || mappedCount === 0 || validation === null}
+            disabled={busy || mappedCount === 0 || !canImport(validation)}
             onClick={() => void runImport()}
           >
-            {busy ? "Working…" : "Import records"}
+            <span title={target}>{busy ? "Working…" : `Import into ${target}`}</span>
           </button>
         </div>
         {validation && (
           <div className={`validation-box ${validation.issues.length ? "bad" : "good"}`}>
             <strong>
-              {validation.validRows.toLocaleString()} of{" "}
-              {validation.rows.toLocaleString()} rows valid
+              {validation.validRows.toLocaleString()} of {validation.rows.toLocaleString()} rows valid
             </strong>
             {validation.issues.length > 0 && (
               <ul className="issue-list">
@@ -466,15 +501,17 @@ function ImportMatch({
   );
 }
 
+function canImport(report: ImportValidationDto | null) {
+  return report && report.rows > 0 && report.validRows === report.rows && !report.issues.length;
+}
+
 function autoMap(schema: Schema | null, sourceColumns: string[], tableName: string) {
   const table = schema?.tables.find((candidate) => candidate.name === tableName);
   const next: Record<string, string> = {};
   if (!table) return next;
   for (const source of sourceColumns) {
     const match = table.columns.find(
-      (column) =>
-        !isComputedColumn(column) &&
-        column.name.toLowerCase() === source.toLowerCase(),
+      (column) => !isComputedColumn(column) && column.name.toLowerCase() === source.toLowerCase(),
     );
     if (match) next[source] = match.name;
   }

@@ -11,6 +11,7 @@ vi.mock("./api", async (original) => ({
     createWorkspace: vi.fn(),
     loadSample: vi.fn(),
     getSchema: vi.fn(),
+    integrityCheck: vi.fn(),
     saveLayout: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),
@@ -168,6 +169,19 @@ describe("workspace readiness", () => {
     });
     vi.mocked(api.getSchema).mockResolvedValue({ layouts: [], relations: [], tables: [] });
     vi.mocked(api.undoState).mockResolvedValue(useStore.getState().undoState);
+  });
+
+  it("ignores an integrity result from a closed workspace", async () => {
+    const report = deferred<Awaited<ReturnType<typeof api.integrityCheck>>>();
+    vi.mocked(api.integrityCheck).mockReturnValueOnce(report.promise);
+    useStore.setState({ info });
+    const pending = useStore.getState().checkIntegrity();
+    expect(useStore.getState().integrity).toBe("checking");
+    await useStore.getState().closeWorkspace();
+    report.reject(new Error("Previous workspace closed"));
+    await pending;
+    expect(useStore.getState().integrity).toBe("unchecked");
+    expect(useStore.getState().integrityCheckedAt).toBeNull();
   });
 
   it.each([

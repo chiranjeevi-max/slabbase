@@ -89,7 +89,9 @@ Corners are quiet: 4px for small controls, 6px for fields and segments, 10px for
 
 Motion confirms a change and then gets out of the way. Micro-interactions run in 120ms. Sheets enter in 160ms and leave in 110ms. The command palette enters in 120ms. Use a crisp ease that starts quickly and settles gently, and animate only transform and opacity.
 
-When the system asks for reduced motion, every transition collapses to 40ms or less and animates opacity only.
+Selection responds immediately. The inspector keeps its frame and fades in the new fields over 100ms. A reserved status slot shows confirmation after a write. When a calculation changes, its inset highlight fades over 240ms while the digits stay still. Form Studio follows the pointer directly and fades the size guide over 100ms after release.
+
+A closing sheet gives keyboard focus back immediately. Its last field ring and backdrop fade with the sheet. When the system asks for reduced motion, every transition collapses to 40ms or less and animates opacity only.
 
 ## Accessibility
 
@@ -105,10 +107,10 @@ Keyboard navigation is a first-class path through the application.
 
 - `⌘K` opens search and commands.
 - `⌘1`, `⌘2`, `⌘3`, `⌘4` move between Table, Form, Schema, and Audit.
-- `⌘N` creates a record. `⌘Z` and `⇧⌘Z` undo and redo.
+- `⌘N` starts or resumes a record draft. `⌘Z` and `⇧⌘Z` undo and redo within the focused text field, active form draft or workspace.
 - `⇧⌘I` imports, `⌘P` prints, `⌘,` opens appearance.
 - `⌘⌥S` toggles the sidebar; `⌘⌥I` toggles the inspector.
-- Arrow keys move through the grid. Enter edits. Escape cancels.
+- Arrow keys move through the grid. Enter edits. Escape cancels. On a column header, `⌥←` and `⌥→` resize the column and `⌥0` restores its default width.
 - `⌘+`, `⌘−`, and `⌘0` zoom the workspace.
 
 ## Voice
@@ -131,7 +133,7 @@ The table is the center of the product. A filter sits above the grid, scoped to 
 
 The header is quiet: text columns do not repeat a type icon, the type is available in the sort tooltip, and the sort mark appears on intent. Rows are compact, selected rows carry a light accent, and the focused cell has an inset ring. Empty space below the last row belongs to the table.
 
-When columns exceed the pane, the grid scrolls inside itself and a soft fade marks the hidden edge. When a page fails, the rows stay and an inline bar offers a retry. When a filter finds nothing, the empty state offers to clear it.
+Column widths follow the field type. Drag the edge of a header to resize it or double-click the edge to reset it. When columns exceed the pane, the grid scrolls inside itself and a soft fade marks the hidden edge. When a page fails, the rows stay and an inline bar offers a retry. When a filter finds nothing, the empty state offers to clear it.
 
 ### Inspector
 
@@ -139,17 +141,27 @@ The inspector is a record surface. Its header carries the table, the record id, 
 
 Sections are uppercase labels with a hairline rule. Short fields pair on a line; long fields take the full width. Child records appear as bordered portals with a count and a direct add action. A new record uses the same surface, with Cancel and Create at the foot.
 
+Linked fields offer a searchable list with both the title and record ID. A user can type a title or paste an ID. The invoice inspector places amounts on a common right edge and separates the total with a rule. Navigation keeps new record drafts in memory until creation, cancellation or workspace closure.
+
 ### Schema
 
 Schema is a first-class surface beside the table. The active table name is the title; the column editor and the relation graph sit side by side. Column names are text at rest and gain a control edge only on hover or focus. One Index label heads the checkbox column. Relationships read `Parent → Child.Column`, and every destructive action is quiet until hover and confirmed before it commits.
+
+Hovering or focusing a relationship highlights its path and tables. Drag a table to reposition it or drag empty space to pan. Fit shows the graph at a smaller scale if needed. Arrange returns to the default positions.
 
 ### Form Studio
 
 Form Studio is a drafting surface: a 12-column grid with a field palette, a canvas, and an inspector for position and binding. Fields, sections, labels, and child portals are placed directly. The snap preview matches the final drop. A dirty draft says `Unsaved` and is kept while the person looks elsewhere: leaving Form view, switching tables, or narrowing the window brings it back unchanged. Starting a new form, or returning to the saved one, asks before discarding it.
 
+Design mode supports a collapsible palette and arrow-key nudging. Resize handles show a guide until release. Preview shows the draft with real data in a read-only surface, including up to five rows per portal.
+
 ### Command palette
 
 The palette gives the keyboard one place to search commands, tables, and records. It is 540px wide on a full window and narrows with the window. The active row stays in view as the arrows move, and a resting pointer never steals the selection. Focus stays in the search field; assistive technology hears the active result and the result count. In an empty workspace it offers only what can actually be done.
+
+### Import, print and integrity
+
+Import leads with the file and format. Advanced holds the inference and batch settings. Changes that affect parsing require a fresh preview and validation. Print identifies the selected record or the number of rows and clears the preview when its inputs change. The status bar offers Check Integrity until the first check completes. Result details include the time of the check.
 
 ### Recovery
 

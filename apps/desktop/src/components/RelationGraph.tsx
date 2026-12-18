@@ -1,147 +1,234 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { Schema } from "../bindings";
+import { useStore } from "../store";
+
+type Point = { x: number; y: number };
+const W = 126;
+const H = 80;
+const GAP = 42;
+
+// Keep the default routes in the gutters between rows. A non-adjacent
+// connection needs a separate lane to clear intervening tables.
+function connection(a: Point, b: Point, lane: number) {
+  const ax = a.x + W / 2;
+  const bx = b.x + W / 2 + (a.x === b.x ? 0 : Math.sign(a.x - b.x) * 18);
+  const ay = a.y + H / 2;
+  const by = b.y + H / 2;
+  if (a === b) return `M${ax} ${a.y} v-18 H${a.x + W + 18} V${ay} h-18`;
+  if (Math.abs(a.x - b.x) <= W + GAP && Math.abs(ay - by) < H && Math.abs(a.x - b.x) >= W) {
+    const side = Math.sign(bx - ax);
+    return `M${ax + (side * W) / 2} ${ay} H${(ax + bx) / 2} V${by} H${b.x + (side < 0 ? W : 0)}`;
+  }
+  const down = by >= ay;
+  const start = down ? a.y + H : a.y;
+  const end = down ? b.y : b.y + H;
+  const offset = 14 + (lane % 5) * 4;
+  if (Math.abs(by - ay) < H) {
+    return `M${ax} ${a.y} V${Math.min(a.y, b.y) - offset} H${bx} V${b.y}`;
+  }
+  const bend = start + (down ? offset : -offset);
+  const gutter = b.x - 20;
+  const approach = Math.abs(by - ay) <= H + GAP ? "" : `H${gutter} V${end - (down ? offset : -offset)}`;
+  return `M${ax} ${start} V${bend} ${approach} H${bx} V${end}`;
+}
 
 export function RelationGraph({
   schema,
   activeTable,
   onSelect,
+  highlight,
+  setHighlight,
 }: {
   schema: Schema | null;
   activeTable: string;
   onSelect: (name: string) => void;
+  highlight: string[];
+  setHighlight: (ids: string[]) => void;
 }) {
-  const canvasRef = useRef<HTMLDivElement>(null);
-  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
-  const [drag, setDrag] = useState<{
-    name: string;
-    pointerId: number;
-    offsetX: number;
-    offsetY: number;
+  const viewport = useRef<HTMLDivElement>(null);
+  const positions = useStore((state) => state.graphPositions);
+  const [scale, setScale] = useState(1);
+  const drag = useRef<{
+    pointer: number;
+    node?: string;
+    start: Point;
+    origin: Point;
+    zoom: number;
   } | null>(null);
-
-  useEffect(() => {
-    if (!schema) return;
-    const next: Record<string, { x: number; y: number }> = {};
-    schema.tables.forEach((table, index) => {
-      next[table.name] = {
-        x: 5 + (index % 3) * 30,
-        y: 7 + Math.floor(index / 3) * 30,
-      };
-    });
-    setPositions(next);
-  }, [schema]);
-
-  if (!schema || schema.tables.length === 0) {
-    return <p className="muted pad">Create a table to see the relation graph.</p>;
-  }
-
+  const moved = useRef(false);
+  if (!schema || !schema.tables.length) return null;
+  const columns = Math.ceil(Math.sqrt(schema.tables.length));
+  const nodes = schema.tables.map((table, i) => ({
+    table,
+    position: positions[table.id] ?? {
+      x: 20 + (i % columns) * (W + GAP),
+      y: 32 + Math.floor(i / columns) * (H + GAP),
+    },
+  }));
+  const byName = new Map(nodes.map(({ table, position }) => [table.name, position]));
+  const width = Math.max(...nodes.map(({ position }) => position.x + W + 20));
+  const height = Math.max(...nodes.map(({ position }) => position.y + H + 32));
+  const fit = () => {
+    const el = viewport.current;
+    if (!el) return;
+    setScale(Math.max(0.25, Math.min(1, (el.clientWidth - 4) / width, (el.clientHeight - 4) / height)));
+    el.scrollTo(0, 0);
+  };
+  const links = (name: string) =>
+    schema.relations.filter((r) => r.parent_table === name || r.child_table === name).map((r) => r.id);
+  const begin = (event: React.PointerEvent, node?: string, position?: Point) => {
+    const el = viewport.current;
+    if (!el || drag.current || event.button !== 0) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    moved.current = false;
+    drag.current = {
+      pointer: event.pointerId,
+      node,
+      start: { x: event.clientX, y: event.clientY },
+      origin: position ?? { x: el.scrollLeft, y: el.scrollTop },
+      zoom: el.getBoundingClientRect().width / el.offsetWidth,
+    };
+  };
   const move = (event: React.PointerEvent) => {
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return;
-    const x = Math.max(
-      0,
-      Math.min(76, ((event.clientX - rect.left) / rect.width) * 100 - drag.offsetX),
-    );
-    const y = Math.max(
-      0,
-      Math.min(82, ((event.clientY - rect.top) / rect.height) * 100 - drag.offsetY),
-    );
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    setPositions((current) => ({ ...current, [drag.name]: { x, y } }));
+    const d = drag.current;
+    if (!d || event.pointerId !== d.pointer) return;
+    const dx = (event.clientX - d.start.x) / d.zoom;
+    const dy = (event.clientY - d.start.y) / d.zoom;
+    if (!moved.current && Math.hypot(dx, dy) < 3) return;
+    moved.current = true;
+    if (!d.node) {
+      viewport.current?.scrollTo(d.origin.x - dx, d.origin.y - dy);
+      return;
+    }
+    const point = {
+      x: Math.max(20, d.origin.x + dx / scale),
+      y: Math.max(32, d.origin.y + dy / scale),
+    };
+    useStore.setState({ graphPositions: { ...positions, [d.node]: point } });
   };
 
   return (
-    <div className="schema-map-wrap">
-      <div
-        ref={canvasRef}
-        className="schema-map"
-        onPointerMove={move}
-        onPointerUp={() => setDrag(null)}
-        onPointerLeave={() => setDrag(null)}
-      >
-        <svg className="schema-lines" viewBox="0 0 100 100" preserveAspectRatio="none">
-          <defs>
-            <marker
-              id="schema-arrow"
-              markerWidth="6"
-              markerHeight="6"
-              refX="5"
-              refY="3"
-              orient="auto"
-            >
-              <path d="M0,0 L6,3 L0,6 Z" fill="var(--text-3)" />
-            </marker>
-          </defs>
-          {schema.relations.map((relation) => {
-            const parent = positions[relation.parent_table];
-            const child = positions[relation.child_table];
-            if (!parent || !child) return null;
-            const x1 = parent.x + 23;
-            const y1 = parent.y + 9;
-            const x2 = child.x;
-            const y2 = child.y + 9;
-            const midX = (x1 + x2) / 2;
-            return (
-              <path
-                key={relation.name}
-                d={`M${x1},${y1} C${midX},${y1} ${midX},${y2} ${x2},${y2}`}
-                className="schema-line"
-                markerEnd="url(#schema-arrow)"
-                vectorEffect="non-scaling-stroke"
-              >
-                <title>{relation.name}</title>
-              </path>
-            );
-          })}
-        </svg>
-        {schema.tables.map((table) => {
-          const position = positions[table.name] ?? { x: 5, y: 7 };
-          const isActive = table.name === activeTable;
-          return (
-            <button
-              type="button"
-              key={table.id}
-              className={`schema-node ${isActive ? "active" : ""} ${
-                drag?.name === table.name ? "dragging" : ""
-              }`}
-              style={{ left: `${position.x}%`, top: `${position.y}%` }}
-              onPointerDown={(event) => {
-                event.currentTarget.setPointerCapture(event.pointerId);
-                const canvas = canvasRef.current?.getBoundingClientRect();
-                if (!canvas) return;
-                const pointerX = ((event.clientX - canvas.left) / canvas.width) * 100;
-                const pointerY = ((event.clientY - canvas.top) / canvas.height) * 100;
-                setDrag({
-                  name: table.name,
-                  pointerId: event.pointerId,
-                  offsetX: pointerX - position.x,
-                  offsetY: pointerY - position.y,
-                });
-              }}
-              onPointerMove={move}
-              onPointerUp={(event) => {
-                event.currentTarget.releasePointerCapture(event.pointerId);
-                setDrag(null);
-              }}
-              onClick={() => onSelect(table.name)}
-            >
-              <span className="schema-node-name">{table.name}</span>
-              <span className="schema-node-meta">
-                <span>{table.columns.length} columns</span>
-                <span className="schema-node-links">
-                  {schema.relations.filter((relation) => relation.parent_table === table.name).length} out
-                  <span className="dot-sep" />
-                  {schema.relations.filter((relation) => relation.child_table === table.name).length} in
-                </span>
-              </span>
-            </button>
-          );
-        })}
-        {schema.relations.length === 0 && (
-          <p className="schema-map-empty">No relations yet</p>
-        )}
+    <>
+      <div className="schema-pane-head">
+        <span>Relation Graph</span>
+        <div className="graph-tools">
+          <button
+            type="button"
+            className="icon-control"
+            aria-label="Zoom out graph"
+            disabled={scale <= 0.25}
+            onClick={() => setScale(Math.max(0.25, scale - 0.2))}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="icon-control"
+            aria-label="Zoom in graph"
+            disabled={scale >= 2}
+            onClick={() => setScale(Math.min(2, scale + 0.2))}
+          >
+            +
+          </button>
+          <button type="button" className="text-button" aria-label="Fit graph" onClick={fit}>
+            Fit
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            title="Reset table positions"
+            onClick={() => {
+              useStore.setState({ graphPositions: {} });
+              setScale(1);
+              viewport.current?.scrollTo(0, 0);
+            }}
+          >
+            Arrange
+          </button>
+        </div>
       </div>
-    </div>
+      <div
+        ref={viewport}
+        className="schema-map-wrap"
+        onPointerDown={(event) => begin(event)}
+        onPointerMove={move}
+        onLostPointerCapture={(event) => {
+          if (drag.current?.pointer === event.pointerId) drag.current = null;
+        }}
+      >
+        <div style={{ width: width * scale, height: height * scale, overflow: "hidden" }}>
+          <div
+            className="schema-map"
+            data-scale={scale}
+            style={{ width, height, transform: `scale(${scale})` }}
+          >
+            <svg className="schema-lines" aria-hidden="true">
+              <defs>
+                <marker
+                  id="schema-arrow"
+                  markerWidth="6"
+                  markerHeight="6"
+                  refX="5"
+                  refY="3"
+                  orient="auto"
+                >
+                  <path d="M0,0 L6,3 L0,6 Z" fill="var(--text-tertiary)" />
+                </marker>
+              </defs>
+              {schema.relations.map((r, i) => {
+                const from = byName.get(r.parent_table);
+                const to = byName.get(r.child_table);
+                return (
+                  from &&
+                  to && (
+                    <path
+                      key={r.id}
+                      d={connection(from, to, i)}
+                      className={highlight.includes(r.id) ? "schema-line linked" : "schema-line"}
+                      markerEnd="url(#schema-arrow)"
+                    />
+                  )
+                );
+              })}
+            </svg>
+            {nodes.map(({ table, position }) => {
+              const ids = links(table.name);
+              const outgoing = schema.relations.filter((r) => r.parent_table === table.name).length;
+              const incoming = schema.relations.filter((r) => r.child_table === table.name).length;
+              return (
+                <button
+                  type="button"
+                  key={table.id}
+                  title={table.name}
+                  aria-pressed={activeTable === table.name}
+                  className={`schema-node ${activeTable === table.name ? "active" : ""} ${ids.some((id) => highlight.includes(id)) ? "linked" : ""}`}
+                  style={{ left: position.x, top: position.y, width: W, height: H }}
+                  onPointerDown={(event) => begin(event, table.id, position)}
+                  onMouseEnter={() => setHighlight(ids)}
+                  onMouseLeave={() => setHighlight([])}
+                  onFocus={() => setHighlight(ids)}
+                  onBlur={() => setHighlight([])}
+                  onClick={(event) => {
+                    if (!moved.current || !event.detail) onSelect(table.name);
+                  }}
+                >
+                  <span className="schema-node-name">{table.name}</span>
+                  <span className="schema-node-meta">
+                    <span>{table.columns.length} columns</span>
+                    <span className="schema-node-links">
+                      {outgoing} out
+                      <span className="dot-sep" />
+                      {incoming} in
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        {!schema.relations.length && <p className="schema-map-empty">No relations yet</p>}
+      </div>
+    </>
   );
 }

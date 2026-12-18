@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Layout, LayoutItem, Table } from "../bindings";
+import { useTransient } from "../presence";
+import { api } from "../api";
+import type { Layout, LayoutItem, Table, RecordBundle } from "../bindings";
 import { useStore } from "../store";
 import { activeFormDraft, isSavingLayout } from "../storeForms";
 import { layoutFor } from "../storeWorkspace";
 import { confirmDestructive } from "../native";
-import { newItemId } from "../types";
+import { newItemId, recordTitle, valueText } from "../types";
 import { Icon } from "./Icons";
 import { ItemInspector, StudioItem } from "./StudioItem";
 import { StudioPalette } from "./StudioPalette";
 import {
-  GRID_COLUMNS, gridItemStyle, MAX_GRID_ROW, ROW_HEIGHT, type GridRect, type StudioItemSource,
+  GRID_COLUMNS,
+  gridItemStyle,
+  MAX_GRID_ROW,
+  ROW_HEIGHT,
+  type GridRect,
+  type StudioItemSource,
 } from "./studioGeometry";
 
 export function FormStudio() {
@@ -29,11 +36,7 @@ export function FormStudio() {
         <h2>No form for {table.name}</h2>
         <p>Start with every field placed, then drag items on the grid.</p>
         <div className="empty-actions">
-          <button
-            type="button"
-            className="button primary"
-            onClick={startForm}
-          >
+          <button type="button" className="button primary" onClick={startForm}>
             Create Form
           </button>
         </div>
@@ -54,9 +57,23 @@ function StudioEditor({
   layout: Layout;
 }) {
   const {
-    schema, inspectorOpen, update, selectedId, setSelectedId, startForm, save, saving,
-    dirty, setDragItem, relations, portalRelation, setPortalRelation, chooseLayout,
+    schema,
+    inspectorOpen,
+    update,
+    selectedId,
+    setSelectedId,
+    startForm,
+    save,
+    saving,
+    dirty,
+    setDragItem,
+    relations,
+    portalRelation,
+    setPortalRelation,
+    chooseLayout,
   } = state;
+  const [preview, setPreview] = useState(false);
+  const [palette, setPalette] = useState(true);
   const selected = layout.items.find((item) => item.id === selectedId) ?? null;
 
   const updateItem = (id: string, patch: Partial<LayoutItem>) => {
@@ -79,6 +96,17 @@ function StudioEditor({
     <div className="studio">
       <div className="studio-toolbar">
         <div className="studio-title">
+          <button
+            type="button"
+            className="icon-control"
+            disabled={preview}
+            title="Toggle form elements"
+            aria-label="Toggle form elements"
+            aria-pressed={palette && !preview}
+            onClick={() => setPalette(!palette)}
+          >
+            <Icon name="sidebar" size={14} />
+          </button>
           <span className="studio-caption">{table.name}</span>
           <input
             className="layout-name"
@@ -93,6 +121,14 @@ function StudioEditor({
           )}
         </div>
         <div className="studio-actions">
+          <div className="segmented studio-mode">
+            <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>
+              Design
+            </button>
+            <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>
+              Preview
+            </button>
+          </div>
           <select
             className="select toolbar-select"
             value={layout.id}
@@ -111,68 +147,175 @@ function StudioEditor({
           <button
             type="button"
             className="button compact"
-            onClick={startForm}
+            onClick={() => {
+              setPreview(false);
+              startForm();
+            }}
           >
             New Form
           </button>
-          <button
-            type="button"
-            className="button primary compact"
-            onClick={save}
-            disabled={saving}
-          >
+          <button type="button" className="button primary compact" onClick={save} disabled={saving}>
             {saving ? "Saving…" : "Save Form"}
           </button>
         </div>
       </div>
 
       <div className="studio-body">
-        <StudioPalette
-          table={table}
-          layout={layout}
-          onDragItem={setDragItem}
-          addItem={addItem}
-          portalRelation={portalRelation}
-          setPortalRelation={setPortalRelation}
-          relations={relations}
-        />
-
-        <StudioCanvas
-          state={state}
-          layout={layout}
-          table={table}
-          addItem={addItem}
-          updateItem={updateItem}
-        />
-
-        {inspectorOpen && (
-          <aside className="studio-inspector" aria-label="Form item inspector">
-            <header className="inspector-header">
-              <span>Inspector</span>
-            </header>
-            {selected ? (
-              <ItemInspector
-                item={selected}
+        {preview ? (
+          <FormPreview table={table} layout={layout} />
+        ) : (
+          <>
+            {palette && (
+              <StudioPalette
                 table={table}
+                layout={layout}
+                onDragItem={setDragItem}
+                addItem={addItem}
+                portalRelation={portalRelation}
+                setPortalRelation={setPortalRelation}
                 relations={relations}
-                onChange={(patch) => updateItem(selected.id, patch)}
-                onRemove={() => {
-                  update({
-                    ...layout,
-                    items: layout.items.filter((item) => item.id !== selected.id),
-                  });
-                  setSelectedId(null);
-                }}
               />
-            ) : (
-              <div className="inspector-body">
-                <p className="inspector-hint">
-                  Select an item on the canvas to adjust its position.
-                </p>
-              </div>
             )}
-          </aside>
+
+            <StudioCanvas
+              state={state}
+              layout={layout}
+              table={table}
+              addItem={addItem}
+              updateItem={updateItem}
+            />
+
+            {inspectorOpen && (
+              <aside className="studio-inspector" aria-label="Form item inspector">
+                <header className="inspector-header">
+                  <span>Inspector</span>
+                </header>
+                {selected ? (
+                  <ItemInspector
+                    item={state.guide ? { ...selected, ...state.guide } : selected}
+                    table={table}
+                    relations={relations}
+                    onChange={(patch) => updateItem(selected.id, patch)}
+                    onRemove={() => {
+                      update({
+                        ...layout,
+                        items: layout.items.filter((item) => item.id !== selected.id),
+                      });
+                      setSelectedId(null);
+                    }}
+                  />
+                ) : (
+                  <div className="inspector-body">
+                    <p className="inspector-hint">
+                      Select an item on the canvas to adjust its position.
+                    </p>
+                  </div>
+                )}
+              </aside>
+            )}
+          </>
         )}
+      </div>
+    </div>
+  );
+}
+
+function FormPreview({ table, layout }: { table: Table; layout: Layout }) {
+  const id = useStore((state) => state.selectedId ?? state.rows[0]?.id);
+  const schema = useStore((state) => state.schema);
+  const [bundle, setBundle] = useState<RecordBundle | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (id === undefined) return;
+    let active = true;
+    setFailed(false);
+    setBundle(null);
+    void api.readBundle(table.name, id, 5).then(
+      (result) => {
+        if (active) setBundle(result);
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [table.name, id]);
+  if (id === undefined || !bundle || bundle.record.id !== id) {
+    return (
+      <div className="canvas-empty" role="status">
+        {id === undefined
+          ? "Select a record in Table to preview this form."
+          : failed
+            ? "Couldn’t read this record. Select another record in Table."
+            : "Loading preview…"}
+      </div>
+    );
+  }
+  const height = Math.max(520, ...layout.items.map((item) => (item.y + item.h) * ROW_HEIGHT + 32));
+  return (
+    <div className="canvas-wrap">
+      <p className="preview-title">{recordTitle(table, bundle.record)} · Read-only preview</p>
+      <div className="canvas form-preview" style={{ height }}>
+        {layout.items.map((item) => {
+          const kind = item.kind;
+          if (kind.kind === "portal") {
+            const rows = bundle.portals[kind.relation] ?? [];
+            const child = schema?.relations.find(
+              (relation) => relation.name === kind.relation,
+            )?.child_table;
+            const columns = kind.columns.length
+              ? kind.columns
+              : (schema?.tables
+                  .find((t) => t.name === child)
+                  ?.columns.slice(0, 5)
+                  .map((c) => c.name) ?? []);
+            return (
+              <div className="preview-item" key={item.id} style={gridItemStyle(item)}>
+                <strong>{kind.relation}</strong>
+                <table>
+                  <thead>
+                    <tr>
+                      {columns.map((name) => (
+                        <th key={name}>{name}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.slice(0, 5).map((row) => (
+                      <tr key={row.id}>
+                        {columns.map((name) => (
+                          <td key={name} dir="auto">
+                            {valueText(row.values[name]) || "—"}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!rows.length && <span>No related records</span>}
+              </div>
+            );
+          }
+          return (
+            <div className="preview-item" key={item.id} style={gridItemStyle(item)}>
+              {kind.kind === "field" ? (
+                <>
+                  <span className="field-label">{kind.column}</span>
+                  <div dir="auto">{valueText(bundle.record.values[kind.column]) || "—"}</div>
+                </>
+              ) : kind.kind === "section" ? (
+                <div className="studio-section">
+                  {kind.title}
+                  <span className="form-rule" />
+                </div>
+              ) : (
+                kind.text
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -187,10 +330,11 @@ function useStudioState() {
   const setFormStatus = useStore((state) => state.setFormStatus);
   const draft = useStore(activeFormDraft);
   const update = useStore((state) => state.setFormDraft);
-  const layout = draft?.layout
-    ?? schema?.layouts.find((item) => item.id === activeLayoutId && item.table === activeTable)
-    ?? layoutFor(schema, activeTable);
-  const dirty = Boolean(draft);
+  const layout =
+    draft?.layout ??
+    schema?.layouts.find((item) => item.id === activeLayoutId && item.table === activeTable) ??
+    layoutFor(schema, activeTable);
+  const dirty = Boolean(draft && !draft.clean);
   const saving = useStore((state) => layout !== null && isSavingLayout(state, layout));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snap, setSnap] = useState<GridRect | null>(null);
@@ -210,7 +354,7 @@ function useStudioState() {
   };
 
   const replaceDraft = async (next: Layout | null) => {
-    if (draft) {
+    if (draft && dirty) {
       const message = next
         ? "Discard the unsaved form changes and start a new form?"
         : "Discard the unsaved form and return to the saved one?";
@@ -257,9 +401,27 @@ function useStudioState() {
   }, [layout, setFormStatus]);
 
   return {
-    schema, inspectorOpen, layout, update, startForm, selectedId, setSelectedId,
-    snap, setSnap, dragItem, setDragItem, save, saving, dirty, guide, setGuide,
-    table, relations, portalRelation, setPortalRelation, chooseLayout,
+    schema,
+    inspectorOpen,
+    layout,
+    update,
+    startForm,
+    selectedId,
+    setSelectedId,
+    snap,
+    setSnap,
+    dragItem,
+    setDragItem,
+    save,
+    saving,
+    dirty,
+    guide,
+    setGuide,
+    table,
+    relations,
+    portalRelation,
+    setPortalRelation,
+    chooseLayout,
   };
 }
 
@@ -277,9 +439,18 @@ function StudioCanvas({
   updateItem: (id: string, patch: Partial<LayoutItem>) => void;
 }) {
   const {
-    dragItem, setDragItem, snap, setSnap, guide, setGuide,
-    selectedId, setSelectedId, schema, relations,
+    dragItem,
+    setDragItem,
+    snap,
+    setSnap,
+    guide,
+    setGuide,
+    selectedId,
+    setSelectedId,
+    schema,
+    relations,
   } = state;
+  const resize = useTransient(guide);
   const canvasHeight = Math.max(
     520,
     Math.max(0, ...layout.items.map((item) => item.y + item.h)) * ROW_HEIGHT + 80,
@@ -289,7 +460,8 @@ function StudioCanvas({
     const rect = event.currentTarget.getBoundingClientRect();
     if (!(rect.width > 0)) return null;
     const rawX = ((event.clientX - rect.left) / rect.width) * GRID_COLUMNS;
-    const rawY = (event.clientY - rect.top) / ROW_HEIGHT;
+    const zoom = rect.width / event.currentTarget.offsetWidth;
+    const rawY = (event.clientY - rect.top) / (ROW_HEIGHT * zoom);
     if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return null;
     return {
       x: Math.max(0, Math.min(GRID_COLUMNS - w, Math.round(rawX))),
@@ -323,7 +495,10 @@ function StudioCanvas({
           setSnap(dropPosition(event, dragItem));
         }}
         onDragLeave={(event) => {
-          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+          if (
+            !(event.relatedTarget instanceof Node) ||
+            !event.currentTarget.contains(event.relatedTarget)
+          ) {
             setSnap(null);
           }
         }}
@@ -331,6 +506,13 @@ function StudioCanvas({
         onClick={() => setSelectedId(null)}
       >
         {snap && <div className="snap-preview" style={gridItemStyle(snap)} />}
+        {(snap || guide) && (
+          <AlignmentGuides
+            rect={(snap ?? guide)!}
+            items={layout.items}
+            exclude={dragItem?.id ?? selectedId}
+          />
+        )}
         {layout.items.map((item) => (
           <StudioItem
             key={item.id}
@@ -345,18 +527,49 @@ function StudioCanvas({
             }}
             onDragState={setDragItem}
             onResize={(patch) => updateItem(item.id, patch)}
+            preview={item.id === selectedId ? guide : null}
             onGuide={setGuide}
           />
         ))}
-        {guide && (
-          <div className="resize-guide-box" style={gridItemStyle(guide)}>
+        {resize.value && (
+          <div
+            ref={resize.ref}
+            className={`resize-guide-box ${resize.className}`}
+            data-align-start={resize.value.x + resize.value.w <= 2}
+            aria-hidden="true"
+            style={gridItemStyle(resize.value)}
+          >
             <span>
-              {guide.w} × {guide.h}
+              {resize.value.w} × {resize.value.h}
             </span>
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+function AlignmentGuides({
+  rect,
+  items,
+  exclude,
+}: {
+  rect: GridRect;
+  items: LayoutItem[];
+  exclude: string | null;
+}) {
+  const others = items.filter((item) => item.id !== exclude);
+  const x = [rect.x, rect.x + rect.w].find((edge) =>
+    others.some((item) => item.x === edge || item.x + item.w === edge),
+  );
+  const y = [rect.y, rect.y + rect.h].find((edge) =>
+    others.some((item) => item.y === edge || item.y + item.h === edge),
+  );
+  return (
+    <>
+      {x !== undefined && <span className="guide-x" style={{ left: (x * 100) / GRID_COLUMNS + "%" }} />}
+      {y !== undefined && <span className="guide-y" style={{ top: y * ROW_HEIGHT }} />}
+    </>
   );
 }
 

@@ -39,6 +39,15 @@ export interface FormDraft {
   /** Stable across edits, fresh when New Form replaces a draft in the same slot. */
   token: symbol;
   layout: Layout;
+  past?: Layout[];
+  future?: Layout[];
+  clean?: boolean;
+}
+
+export interface RecordDraft {
+  values: Record<string, Value>;
+  invalid: Record<string, string>;
+  focus?: string;
 }
 
 export interface AppStore {
@@ -50,8 +59,11 @@ export interface AppStore {
   appearance: AppearancePrefs;
   resolvedTheme: ResolvedTheme;
   appearanceOpen: boolean;
+  schemaSelection: string | null;
+  graphPositions: Record<string, { x: number; y: number }>;
   formStatus: FormStatus | null;
   formDrafts: Record<string, FormDraft>;
+  recordDrafts: Record<string, RecordDraft>;
   pendingFormSaves: readonly FormDraft[];
   toast: Toast | null;
 

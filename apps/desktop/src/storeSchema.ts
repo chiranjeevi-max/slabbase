@@ -1,6 +1,7 @@
 import type { StoreApi } from "zustand";
 import { api } from "./api";
 import type { RowView } from "./rowView";
+import { stepFormHistory } from "./storeForms";
 import { layoutFor } from "./storeWorkspace";
 import type { AppStore } from "./storeTypes";
 
@@ -65,6 +66,11 @@ export function schemaActions({
 
   const applyHistory = async (action: "undo" | "redo") => {
     if (get().pendingFormSaves.length) return;
+    const local = stepFormHistory(get(), action);
+    if (local) {
+      set(local);
+      return;
+    }
     try {
       const undoState = await api[action]();
       set((current) => ({ undoState, historyTick: current.historyTick + 1 }));

@@ -10,7 +10,13 @@ export function SchemaView() {
   const openSchema = useStore((state) => state.openSchema);
   const loadSample = useStore((state) => state.loadSample);
   const busy = useStore((state) => state.busy);
+  const [highlight, setHighlight] = useState<string[]>([]);
   const [selectedTable, setSelectedTable] = useState(activeTable ?? "");
+
+  useEffect(() => {
+    useStore.setState({ schemaSelection: selectedTable });
+    return () => { useStore.setState({ schemaSelection: null }); };
+  }, [selectedTable]);
 
   useEffect(() => {
     if (activeTable) setSelectedTable(activeTable);
@@ -30,6 +36,7 @@ export function SchemaView() {
           <button
             type="button"
             className="button compact"
+            aria-haspopup="dialog"
             onClick={() => openSchema("table")}
           >
             + Table
@@ -48,6 +55,7 @@ export function SchemaView() {
             <button
               type="button"
               className="button primary"
+              aria-haspopup="dialog"
               onClick={() => openSchema("table")}
             >
               New Table
@@ -70,12 +78,13 @@ export function SchemaView() {
     <div className="schema-view">
       <div className="schema-toolbar">
         <span className="toolbar-spacer" />
-        <button type="button" className="button compact" onClick={() => openSchema("table")}>
+        <button type="button" className="button compact" aria-haspopup="dialog" onClick={() => openSchema("table")}>
           + Table
         </button>
         <button
           type="button"
           className="button compact"
+          aria-haspopup="dialog"
           onClick={() => openSchema("column", selectedTable)}
         >
           + Column
@@ -83,6 +92,7 @@ export function SchemaView() {
         <button
           type="button"
           className="button compact"
+          aria-haspopup="dialog"
           onClick={() => openSchema("relation", selectedTable)}
         >
           Add Relation
@@ -93,15 +103,15 @@ export function SchemaView() {
           <SchemaManage
             schema={schema}
             activeTable={selectedTable}
+            highlight={highlight}
+            setHighlight={setHighlight}
             onTableSelected={setSelectedTable}
           />
         </section>
         <section className="schema-graph-pane" aria-label="Relation graph">
-          <div className="schema-pane-head">
-            <span>Relation Graph</span>
-            <span className="schema-pane-note">Drag tables to arrange</span>
-          </div>
           <RelationGraph
+            highlight={highlight}
+            setHighlight={setHighlight}
             schema={schema}
             activeTable={selectedTable}
             onSelect={setSelectedTable}

@@ -5,6 +5,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { usePresence } from "../presence";
 import { Icon, type IconName } from "./Icons";
 
 export interface ContextMenuItem {
@@ -23,36 +24,39 @@ interface ContextMenuProps {
 }
 
 const EDGE = 8;
-const EXIT_MS = 110;
 
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
-  const [closing, setClosing] = useState(false);
+  const [open, setOpen] = useState(true);
+  const { mounted, closing } = usePresence(open, ref);
+  useEffect(() => {
+    if (!mounted) onClose();
+  }, [mounted, onClose]);
   const [position, setPosition] = useState({ left: x, top: y });
   const [positioned, setPositioned] = useState(false);
 
-  const dismiss = () => {
-    if (closing) return;
-    setClosing(true);
-    window.setTimeout(onClose, EXIT_MS);
-  };
+  const dismiss = () => setOpen(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!open || !positioned) return;
     restoreRef.current = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
+    ref.current?.focus({ preventScroll: true });
     return () => {
-      restoreRef.current?.focus?.();
+      if (ref.current?.contains(document.activeElement) || document.activeElement === document.body) {
+        restoreRef.current?.focus?.();
+      }
     };
-  }, []);
+  }, [open, positioned]);
 
   useEffect(() => {
+    if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
       if (ref.current?.contains(event.target as Node)) return;
       dismiss();
     };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || !ref.current?.contains(document.activeElement)) return;
       event.preventDefault();
       event.stopPropagation();
       dismiss();
@@ -66,7 +70,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", onScroll, true);
     };
-  });
+  }, [open]);
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -79,7 +83,11 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   }, [x, y]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.key === "Tab") {
+      dismiss();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     const buttons = Array.from(
       ref.current?.querySelectorAll<HTMLButtonElement>("button") ?? [],
@@ -87,13 +95,16 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     if (buttons.length === 0) return;
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const direction = event.key === "ArrowDown" ? 1 : -1;
-    const next = (current + direction + buttons.length) % buttons.length;
+    const next = event.key === "Home" ? 0 : event.key === "End" || (current < 0 && direction < 0)
+      ? buttons.length - 1 : (current + direction + buttons.length) % buttons.length;
     buttons[next]?.focus();
   };
 
+  if (!mounted) return null;
   return (
     <div
       ref={ref}
+      inert={closing}
       className={`context-menu ${closing ? "is-closing" : ""}`}
       role="menu"
       aria-label="Row actions"

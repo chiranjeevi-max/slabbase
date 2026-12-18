@@ -65,9 +65,11 @@ export function App() {
   const isNarrowSidebar = narrowQuery || effectiveWidth < 1080;
   const isInspectorOverlay = inspectorQuery || effectiveWidth < 1200;
   const isCompactWindow = effectiveWidth <= 800;
-  const inspectorPresence = usePresence(view === "table" && inspectorOpen, 110);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const inspectorPresence = usePresence(view === "table" && inspectorOpen, inspectorRef);
+  const sidebarPresence = usePresence(isNarrowSidebar && sidebarOverlay);
   const sidebarToggleRef = useRef<() => void>(() => {});
-  const lastMenuUndoRef = useRef(0);
+  const lastMenuUndoRef = useRef(-Infinity);
 
   useEffect(() => {
     if (isNarrowSidebar) setSidebarOverlay(false);
@@ -127,10 +129,21 @@ export function App() {
   useNativeMenu(sidebarToggleRef, lastMenuUndoRef);
 
   return (
-    <div className="app">
-      {info && isNarrowSidebar && sidebarOverlay && (
+    <div
+      className="app"
+      onClickCapture={(event) => {
+        // WebKit leaves clicked buttons unfocused. Give the popup a return
+        // target before it captures focus, including clicks on nested icons.
+        if (event.target instanceof Element) {
+          event.target.closest<HTMLButtonElement>("button[aria-haspopup]")?.focus({ preventScroll: true });
+        }
+      }}
+    >
+      {info && isNarrowSidebar && sidebarPresence.mounted && (
         <div
-          className="sidebar-scrim"
+          ref={sidebarPresence.ref}
+          className={`sidebar-scrim ${sidebarPresence.className}`}
+          inert={sidebarPresence.closing}
           role="presentation"
           onMouseDown={() => setSidebarOverlay(false)}
         />
@@ -191,9 +204,10 @@ export function App() {
               </main>
               {view === "table" && inspectorPresence.mounted && (
                 <>
-                  {inspectorOpen && isCompactWindow && (
+                  {isCompactWindow && (
                     <div
-                      className="inspector-scrim"
+                      className={`inspector-scrim ${inspectorPresence.className}`}
+                      inert={inspectorPresence.closing}
                       role="presentation"
                       onClick={() => setInspectorOpen(false)}
                     />
@@ -208,6 +222,8 @@ export function App() {
                     />
                   )}
                   <RecordPanel
+                    panel={inspectorRef}
+                    compact={isCompactWindow}
                     width={effectiveInspectorWidth}
                     closing={inspectorPresence.closing}
                   />
@@ -379,7 +395,10 @@ function useWorkspaceShortcuts({
         else if (state.importOpen) state.setImportOpen(false);
         else if (state.printOpen) state.setPrintOpen(false);
         else if (state.auditOpen) state.closeAudit();
-        else if (state.appearanceOpen) state.setAppearanceOpen(false);
+        else if (state.appearanceOpen) {
+          state.setAppearanceOpen(false);
+          document.querySelector<HTMLElement>('[data-testid="appearance-button"]')?.focus();
+        }
         else if (isNarrowSidebar && sidebarOverlay) {
           document.querySelector<HTMLElement>('[data-testid="sidebar-toggle"]')?.focus();
           setSidebarOverlay(false);

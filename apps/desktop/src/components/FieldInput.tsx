@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Column, Value } from "../bindings";
+import { RelationField, useParent } from "./RelationField";
 import { useStore } from "../store";
 import {
   cellText,
@@ -18,7 +19,7 @@ interface FieldInputProps {
   compact?: boolean;
   autoFocus?: boolean;
   multiline?: boolean;
-  pulse?: boolean;
+  onEdit?: () => void;
 }
 
 export function FieldInput({
@@ -29,42 +30,69 @@ export function FieldInput({
   compact = false,
   autoFocus = false,
   multiline = false,
-  pulse = false,
+  onEdit,
 }: FieldInputProps) {
-  const [text, setText] = useState(() => inputText(column, value));
-  const committed = useRef(false);
+  const stored = inputText(column, value);
+  const [text, setText] = useState(stored);
+  // A previous save can refresh the bundle while the next edit is in progress.
+  const editing = useRef(false);
+  const attempt = useRef(0);
+  const cancelling = useRef(false);
+  const [invalid, setInvalid] = useState(false);
+  const edit = (next: string) => {
+    editing.current = true;
+    setText(next);
+    setInvalid(false);
+    onEdit?.();
+  };
   const inputRef = useRef<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    setText(inputText(column, value));
-  }, [column, value]);
+    if (!editing.current) setText(stored);
+  }, [stored]);
+
+  const parent = useParent(column);
+  if (parent) {
+    return <RelationField table={parent} column={column} value={value} autoFocus={autoFocus}
+      onCommit={onCommit} onEdit={onEdit} onCancel={onCancel} />;
+  }
 
   if (isComputedColumn(column)) {
-    const display = compact ? cellText(value) : valueText(value);
+    const numeric = value && typeof value === "object" && ("Integer" in value || "Decimal" in value || "Currency" in value);
+    const display = compact || numeric ? cellText(value) : valueText(value);
     return (
-      <div className={`field-value readonly ${pulse ? "pulse" : ""}`} title={columnHint(column)}>
-        <span className="computed-mark">ƒ</span>
-        {display === "" ? <span className="dash">—</span> : display}
-      </div>
+      <ComputedValue display={display} numeric={Boolean(numeric)} hint={columnHint(column)} />
     );
   }
 
   const commit = async () => {
-    if (committed.current) return;
-    if (text === inputText(column, value)) {
+    if (cancelling.current) return;
+    if (!editing.current || text === stored) {
+      editing.current = false;
       onCancel?.();
       return;
     }
     const parsed = parseInput(column, text);
     if (parsed === null) {
       useStore.getState().notify("error", `${column.name} expects a valid ${column.ty.kind} value`);
-      setText(inputText(column, value));
+      setInvalid(true);
       return;
     }
-    committed.current = true;
+    editing.current = false;
+    const token = ++attempt.current;
     const ok = await onCommit(parsed);
-    committed.current = false;
-    if (!ok) setText(inputText(column, value));
+    if (!ok && !editing.current && token === attempt.current) setText(stored);
+  };
+
+  const cancel = () => {
+    // blur dispatches synchronously, before React applies the restored value.
+    cancelling.current = true;
+    editing.current = false;
+    setText(stored);
+    setInvalid(false);
+    inputRef.current?.blur();
+    cancelling.current = false;
+    onCancel?.();
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
@@ -74,25 +102,23 @@ export function FieldInput({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      void commit();
       inputRef.current?.blur();
+      if (column.ty.kind === "select") onCancel?.();
     } else if (event.key === "Escape") {
       event.preventDefault();
-      setText(inputText(column, value));
-      onCancel?.();
-      inputRef.current?.blur();
+      event.stopPropagation();
+      cancel();
     }
   };
 
   const handleTextareaKeyDown = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      setText(inputText(column, value));
-      onCancel?.();
-      inputRef.current?.blur();
+      event.stopPropagation();
+      cancel();
     } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      void commit();
       inputRef.current?.blur();
     }
   };
@@ -103,7 +129,7 @@ export function FieldInput({
         ref={inputRef as React.RefObject<HTMLSelectElement>}
         className={`field-input field-select ${compact ? "compact" : ""} ${
           text === "" ? "is-empty" : ""
-        } ${pulse ? "pulse" : ""}`}
+        }`}
         value={text}
         autoFocus={autoFocus}
         aria-label={column.name}
@@ -134,7 +160,7 @@ export function FieldInput({
       ? value.Boolean
       : false;
     return (
-      <label className={`field-check ${compact ? "compact" : ""} ${pulse ? "pulse" : ""}`}>
+      <label className={`field-check ${compact ? "compact" : ""}`}>
         <input
           type="checkbox"
           aria-label={column.name}
@@ -152,14 +178,14 @@ export function FieldInput({
     return (
       <textarea
         ref={inputRef as React.RefObject<HTMLTextAreaElement>}
-        className={`field-input field-textarea ${pulse ? "pulse" : ""}`}
+        className={`field-input field-textarea`}
         rows={3}
         value={text}
         autoFocus={autoFocus}
         aria-label={column.name}
         dir="auto"
         spellCheck={false}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => edit(event.target.value)}
         onBlur={() => void commit()}
         onKeyDown={handleTextareaKeyDown}
       />
@@ -171,9 +197,7 @@ export function FieldInput({
       ? compact
         ? "text"
         : "date"
-      : column.ty.kind === "integer"
-        ? "number"
-        : "text";
+      : "text";
   return (
     <span
       className={`field-shell ${compact ? "compact" : ""} ${
@@ -184,8 +208,10 @@ export function FieldInput({
         ref={inputRef as React.RefObject<HTMLInputElement>}
         className={`field-input ${compact ? "compact" : ""} ${
           isNumericColumn(column) ? "numeric" : ""
-        } ${pulse ? "pulse" : ""}`}
+        }`}
         type={type}
+        aria-invalid={invalid}
+        title={invalid ? "Enter a valid " + column.ty.kind + " value" : undefined}
         inputMode={isNumericColumn(column) ? "decimal" : undefined}
         value={text}
         autoFocus={autoFocus}
@@ -198,7 +224,7 @@ export function FieldInput({
               ? "0.00"
               : undefined
         }
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => edit(event.target.value)}
         onBlur={() => void commit()}
         onKeyDown={handleKeyDown}
       />
@@ -206,6 +232,24 @@ export function FieldInput({
         <span className="field-suffix">{currencyLabel(column)}</span>
       )}
     </span>
+  );
+}
+
+function ComputedValue({ display, numeric, hint }: { display: string; numeric: boolean; hint: string }) {
+  const [previous, setPrevious] = useState(display);
+  const [changed, setChanged] = useState(false);
+  if (display !== previous) {
+    setPrevious(display);
+    setChanged(true);
+  }
+  return (
+    <div className={`field-value readonly ${numeric ? "numeric" : ""}`} title={hint}>
+      {display === "" ? <span className="dash">—</span> : display}
+      {changed && (
+        <span key={display} className="calculation-flash" aria-hidden="true"
+          onAnimationEnd={() => setChanged(false)} />
+      )}
+    </div>
   );
 }
 

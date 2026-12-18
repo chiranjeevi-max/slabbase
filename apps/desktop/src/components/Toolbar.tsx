@@ -1,3 +1,4 @@
+import { usePresence } from "../presence";
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { useMenuKeyboard } from "../focus";
@@ -33,6 +34,7 @@ export function Toolbar({
   const setPrintOpen = useStore((state) => state.setPrintOpen);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const menu = usePresence(menuOpen);
   const menuRef = useRef<HTMLDivElement>(null);
   const switcherRef = useRef<HTMLButtonElement>(null);
   useMenuKeyboard(menuOpen, menuRef, switcherRef, () => setMenuOpen(false));
@@ -105,8 +107,8 @@ export function Toolbar({
               <span className="workspace-name">{fileLabel(info.name)}</span>
               <Icon name="chevronDown" size={11} strokeWidth={1.5} />
             </button>
-            {menuOpen && (
-              <div className="menu workspace-menu" role="menu">
+            {menu.mounted && (
+              <div ref={menu.ref} className={`menu workspace-menu ${menu.className}`} inert={menu.closing} role="menu">
                 <button type="button" role="menuitem" onClick={() => void openExisting()}>
                   <Icon name="folder" size={13} />
                   <span>Open Workspace…</span>
@@ -237,6 +239,7 @@ export function Toolbar({
                 className="icon-control"
                 title="Import CSV or JSON (⇧⌘I)"
                 aria-label="Import"
+                aria-haspopup="dialog"
                 disabled={!hasTables}
                 onClick={() => setImportOpen(true)}
               >
@@ -247,6 +250,7 @@ export function Toolbar({
                 className="icon-control"
                 title="Print or Export PDF (⌘P)"
                 aria-label="Print or Export PDF"
+                aria-haspopup="dialog"
                 disabled={!activeTable}
                 onClick={() => setPrintOpen(true)}
               >

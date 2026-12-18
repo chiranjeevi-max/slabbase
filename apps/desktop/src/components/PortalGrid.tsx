@@ -3,7 +3,7 @@ import type { Column, Cursor, Record as SlabRecord, Value } from "../bindings";
 import { DENSITY_ROW_HEIGHT } from "../appearance";
 import { api, frameRecords, isCancelledError } from "../api";
 import { useStore } from "../store";
-import { columnTypeGlyph, isComputedColumn } from "../types";
+import { columnTypeGlyph, isComputedColumn, isNumericColumn } from "../types";
 import { confirmDestructive } from "../native";
 import { fallbackValue } from "./DraftFields";
 import { FieldInput } from "./FieldInput";
@@ -25,7 +25,6 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
   const child = schema?.tables.find((candidate) => candidate.name === relation?.child_table);
   const { rows, setRows, total, setTotal, hasMore, loading, scrollTop, setScrollTop, error, loadMore, reload } =
     usePortalPages(relation?.name, child?.name, parentId, historyTick);
-  const [pulse, setPulse] = useState<string | null>(null);
   const density = useStore((state) => state.appearance.density);
   const rowHeight = DENSITY_ROW_HEIGHT[density];
 
@@ -46,11 +45,6 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
       .updatePortalRow(child.name, rowId, column.name, value);
     if (!record) return false;
     setRows((current) => current.map((row) => (row.id === rowId ? record : row)));
-    const pulseKey = `${rowId}:${column.name}`;
-    setPulse(pulseKey);
-    window.setTimeout(() => {
-      setPulse((current) => (current === pulseKey ? null : current));
-    }, 460);
     return true;
   };
 
@@ -106,7 +100,7 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
           data-testid="portal-grid-head"
         >
           {visible.map((column) => (
-            <span key={column.name} className={isComputedColumn(column) ? "computed" : ""}>
+            <span key={column.name} className={isComputedColumn(column) ? "computed numeric" : isNumericColumn(column) ? "numeric" : ""}>
               <span className="type-glyph">{columnTypeGlyph(column.ty)}</span>
               <span className="portal-column-name">{column.name}</span>
             </span>
@@ -137,7 +131,6 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
                       compact
                       column={column}
                       value={row.values[column.name] ?? "Null"}
-                      pulse={pulse === `${row.id}:${column.name}`}
                       onCommit={(value) => update(row.id, column, value)}
                     />
                   </div>

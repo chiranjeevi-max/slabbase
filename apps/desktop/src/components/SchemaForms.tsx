@@ -68,6 +68,7 @@ export function CreateTableForm({
         Table name
         <input
           className="field-input"
+          required pattern=".*\S.*" title="Enter a table name"
           value={tableName}
           placeholder="Invoice Line Items"
           onChange={(event) => setTableName(event.target.value)}
@@ -206,6 +207,7 @@ export function AddColumnForm({
         Column name
         <input
           className="field-input"
+          required pattern=".*\S.*" title="Enter a column name"
           value={columnForm.name}
           onChange={(event) =>
             setColumnForm({ ...columnForm, name: event.target.value })
@@ -277,6 +279,7 @@ export function CreateRelationForm({
   onDelete,
   setOnDelete,
   integerColumns,
+  addInteger,
   busy,
   setOpen,
   submitRelation,
@@ -292,6 +295,7 @@ export function CreateRelationForm({
   setChildColumn: (name: string) => void;
   onDelete: DeleteAction;
   setOnDelete: (action: DeleteAction) => void;
+  addInteger: () => void;
   integerColumns: Schema["tables"][number]["columns"];
   busy: boolean;
   setOpen: (open: boolean) => void;
@@ -366,6 +370,11 @@ export function CreateRelationForm({
           ))}
         </select>
       </label>
+      {!integerColumns.length && childTable && (
+        <div className="muted">This table needs an integer column for the link.{" "}
+          <button type="button" className="text-button" onClick={addInteger}>Add Integer Column</button>
+        </div>
+      )}
       <label className="field-label">
         On delete
         <select

@@ -64,11 +64,14 @@ export const EMPTY_WORKSPACE = {
   auditOpen: false,
   audit: [],
   auditHasMore: false,
-  integrity: "ok",
+  integrity: "unchecked",
   integrityReport: null,
   integrityCheckedAt: null,
+  schemaSelection: null,
+  graphPositions: {},
   formStatus: null,
   formDrafts: {},
+  recordDrafts: {},
   pendingFormSaves: [],
   filterChoice: null,
   view: "table",
@@ -234,8 +237,12 @@ export function workspaceActions({
     },
 
     checkIntegrity: async () => {
+      const { workspaceGeneration, integrity } = get();
+      if (integrity === "checking") return;
+      set({ integrity: "checking", integrityReport: null, integrityCheckedAt: null });
       try {
         const report = await api.integrityCheck();
+        if (workspaceGeneration !== get().workspaceGeneration) return;
         const healthy =
           report.integrity === "ok" &&
           report.foreignKeyViolations === 0 &&
@@ -252,6 +259,8 @@ export function workspaceActions({
             : `SQLite integrity: ${report.integrity}; foreign keys: ${report.foreignKeyViolations}; audit entries: ${report.auditEntries}`,
         );
       } catch (error) {
+        if (workspaceGeneration !== get().workspaceGeneration) return;
+        set({ integrity: "failed" });
         notifyError(error);
       }
     },

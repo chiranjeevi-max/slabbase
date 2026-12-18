@@ -37,8 +37,7 @@ export function AppearancePopover() {
   const setAppearance = useStore((state) => state.setAppearance);
 
   const anchorRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const presence = usePresence(open, 110);
+  const presence = usePresence(open);
   const accentControls = useAccentControls(open);
   useEffect(() => {
     if (!open) return;
@@ -46,24 +45,15 @@ export function AppearancePopover() {
       if (anchorRef.current?.contains(event.target as Node)) return;
       setOpen(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      buttonRef.current?.focus();
-    };
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
     };
   }, [open, setOpen]);
 
   return (
     <div className="appearance-anchor" ref={anchorRef}>
       <button
-        ref={buttonRef}
         type="button"
         className={`icon-control ${open ? "active" : ""}`}
         title="Appearance"
@@ -77,6 +67,8 @@ export function AppearancePopover() {
       </button>
       {presence.mounted && (
         <div
+          ref={presence.ref}
+          inert={presence.closing}
           className={`appearance-popover ${presence.className}`}
           role="dialog"
           aria-label="Appearance"
