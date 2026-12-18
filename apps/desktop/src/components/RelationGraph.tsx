@@ -37,17 +37,21 @@ export function RelationGraph({
   activeTable,
   onSelect,
   highlight,
-  setHighlight,
+  setHovered,
+  setFocused,
 }: {
   schema: Schema | null;
   activeTable: string;
   onSelect: (name: string) => void;
   highlight: string[];
-  setHighlight: (ids: string[]) => void;
+  setHovered: (ids: string[]) => void;
+  setFocused: (ids: string[]) => void;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const positions = useStore((state) => state.graphPositions);
   const [scale, setScale] = useState(1);
+  const [dragging, setDragging] = useState<string>();
+  const [anchorWidth, setAnchorWidth] = useState<number>();
   const drag = useRef<{
     pointer: number;
     node?: string;
@@ -70,8 +74,9 @@ export function RelationGraph({
   const height = Math.max(...nodes.map(({ position }) => position.y + H + 32));
   const fit = () => {
     const el = viewport.current;
-    if (!el) return;
-    setScale(Math.max(0.25, Math.min(1, (el.clientWidth - 4) / width, (el.clientHeight - 4) / height)));
+    if (!el || el.clientWidth <= 4 || el.clientHeight <= 4) return;
+    setAnchorWidth(undefined);
+    setScale(Math.min(1, (el.clientWidth - 4) / width, (el.clientHeight - 4) / height));
     el.scrollTo(0, 0);
   };
   const links = (name: string) =>
@@ -82,6 +87,7 @@ export function RelationGraph({
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     moved.current = false;
+    setDragging(node);
     drag.current = {
       pointer: event.pointerId,
       node,
@@ -101,6 +107,8 @@ export function RelationGraph({
       viewport.current?.scrollTo(d.origin.x - dx, d.origin.y - dy);
       return;
     }
+    // Keep the original centering offset as the dragged node grows the map.
+    setAnchorWidth((previous) => previous ?? width);
     const point = {
       x: Math.max(20, d.origin.x + dx / scale),
       y: Math.max(32, d.origin.y + dy / scale),
@@ -140,6 +148,7 @@ export function RelationGraph({
             title="Reset table positions"
             onClick={() => {
               useStore.setState({ graphPositions: {} });
+              setAnchorWidth(undefined);
               setScale(1);
               viewport.current?.scrollTo(0, 0);
             }}
@@ -154,10 +163,17 @@ export function RelationGraph({
         onPointerDown={(event) => begin(event)}
         onPointerMove={move}
         onLostPointerCapture={(event) => {
-          if (drag.current?.pointer === event.pointerId) drag.current = null;
+          if (drag.current?.pointer !== event.pointerId) return;
+          drag.current = null;
+          setDragging(undefined);
         }}
       >
-        <div style={{ width: width * scale, height: height * scale, overflow: "hidden" }}>
+        <div style={{
+          width: width * scale,
+          height: height * scale,
+          overflow: "hidden",
+          marginInlineStart: anchorWidth ? `max(0px, 50% - ${anchorWidth * scale / 2}px)` : undefined,
+        }}>
           <div
             className="schema-map"
             data-scale={scale}
@@ -202,13 +218,13 @@ export function RelationGraph({
                   key={table.id}
                   title={table.name}
                   aria-pressed={activeTable === table.name}
-                  className={`schema-node ${activeTable === table.name ? "active" : ""} ${ids.some((id) => highlight.includes(id)) ? "linked" : ""}`}
+                  className={`schema-node ${dragging === table.id ? "dragging" : ""} ${activeTable === table.name ? "active" : ""} ${ids.some((id) => highlight.includes(id)) ? "linked" : ""}`}
                   style={{ left: position.x, top: position.y, width: W, height: H }}
                   onPointerDown={(event) => begin(event, table.id, position)}
-                  onMouseEnter={() => setHighlight(ids)}
-                  onMouseLeave={() => setHighlight([])}
-                  onFocus={() => setHighlight(ids)}
-                  onBlur={() => setHighlight([])}
+                  onMouseEnter={() => setHovered(ids)}
+                  onMouseLeave={() => setHovered([])}
+                  onFocus={() => setFocused(ids)}
+                  onBlur={() => setFocused([])}
                   onClick={(event) => {
                     if (!moved.current || !event.detail) onSelect(table.name);
                   }}

@@ -10,7 +10,9 @@ export function SchemaView() {
   const openSchema = useStore((state) => state.openSchema);
   const loadSample = useStore((state) => state.loadSample);
   const busy = useStore((state) => state.busy);
-  const [highlight, setHighlight] = useState<string[]>([]);
+  const [hovered, setHovered] = useState<string[]>([]);
+  const [focused, setFocused] = useState<string[]>([]);
+  const highlight = hovered.length ? hovered : focused;
   const [selectedTable, setSelectedTable] = useState(activeTable ?? "");
 
   useEffect(() => {
@@ -93,6 +95,8 @@ export function SchemaView() {
           type="button"
           className="button compact"
           aria-haspopup="dialog"
+          disabled={(schema?.tables.length ?? 0) < 2}
+          title={(schema?.tables.length ?? 0) < 2 ? "Relations require two tables" : undefined}
           onClick={() => openSchema("relation", selectedTable)}
         >
           Add Relation
@@ -104,14 +108,16 @@ export function SchemaView() {
             schema={schema}
             activeTable={selectedTable}
             highlight={highlight}
-            setHighlight={setHighlight}
+            setHovered={setHovered}
+            setFocused={setFocused}
             onTableSelected={setSelectedTable}
           />
         </section>
         <section className="schema-graph-pane" aria-label="Relation graph">
           <RelationGraph
             highlight={highlight}
-            setHighlight={setHighlight}
+            setHovered={setHovered}
+            setFocused={setFocused}
             schema={schema}
             activeTable={selectedTable}
             onSelect={setSelectedTable}

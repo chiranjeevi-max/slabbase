@@ -3,10 +3,10 @@ import { useTransient } from "../presence";
 import { api } from "../api";
 import type { Layout, LayoutItem, Table, RecordBundle } from "../bindings";
 import { useStore } from "../store";
-import { activeFormDraft, isSavingLayout } from "../storeForms";
+import { activeFormDraft, isSavingLayout, sameLayout } from "../storeForms";
 import { layoutFor } from "../storeWorkspace";
 import { confirmDestructive } from "../native";
-import { newItemId, recordTitle, valueText } from "../types";
+import { newItemId, portalColumns, recordTitle, valueText } from "../types";
 import { Icon } from "./Icons";
 import { ItemInspector, StudioItem } from "./StudioItem";
 import { StudioPalette } from "./StudioPalette";
@@ -220,9 +220,12 @@ function StudioEditor({
   );
 }
 
+const PREVIEW_ROWS = 5;
+
 function FormPreview({ table, layout }: { table: Table; layout: Layout }) {
   const id = useStore((state) => state.selectedId ?? state.rows[0]?.id);
   const schema = useStore((state) => state.schema);
+  const revision = useStore((state) => state.historyTick + state.saveTick);
   const [bundle, setBundle] = useState<RecordBundle | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -230,7 +233,7 @@ function FormPreview({ table, layout }: { table: Table; layout: Layout }) {
     let active = true;
     setFailed(false);
     setBundle(null);
-    void api.readBundle(table.name, id, 5).then(
+    void api.readBundle(table.name, id, PREVIEW_ROWS).then(
       (result) => {
         if (active) setBundle(result);
       },
@@ -241,7 +244,7 @@ function FormPreview({ table, layout }: { table: Table; layout: Layout }) {
     return () => {
       active = false;
     };
-  }, [table.name, id]);
+  }, [table.name, id, revision]);
   if (id === undefined || !bundle || bundle.record.id !== id) {
     return (
       <div className="canvas-empty" role="status">
@@ -265,16 +268,12 @@ function FormPreview({ table, layout }: { table: Table; layout: Layout }) {
             const child = schema?.relations.find(
               (relation) => relation.name === kind.relation,
             )?.child_table;
-            const columns = kind.columns.length
-              ? kind.columns
-              : (schema?.tables
-                  .find((t) => t.name === child)
-                  ?.columns.slice(0, 5)
-                  .map((c) => c.name) ?? []);
+            const columns = portalColumns(schema?.tables.find((t) => t.name === child), kind.columns)
+              .map((column) => column.name);
             return (
               <div className="preview-item" key={item.id} style={gridItemStyle(item)}>
                 <strong>{kind.relation}</strong>
-                <table>
+                <table style={{ minWidth: columns.length * 88 }}>
                   <thead>
                     <tr>
                       {columns.map((name) => (
@@ -283,7 +282,7 @@ function FormPreview({ table, layout }: { table: Table; layout: Layout }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.slice(0, 5).map((row) => (
+                    {rows.slice(0, Math.min(kind.rows, PREVIEW_ROWS)).map((row) => (
                       <tr key={row.id}>
                         {columns.map((name) => (
                           <td key={name} dir="auto">
@@ -334,7 +333,11 @@ function useStudioState() {
     draft?.layout ??
     schema?.layouts.find((item) => item.id === activeLayoutId && item.table === activeTable) ??
     layoutFor(schema, activeTable);
-  const dirty = Boolean(draft && !draft.clean);
+  const dirty = useMemo(() => {
+    if (!draft) return false;
+    const saved = schema?.layouts.find((item) => item.id === draft.layout.id);
+    return !saved || !sameLayout(draft.layout, saved);
+  }, [draft, schema]);
   const saving = useStore((state) => layout !== null && isSavingLayout(state, layout));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snap, setSnap] = useState<GridRect | null>(null);
@@ -453,7 +456,7 @@ function StudioCanvas({
   const resize = useTransient(guide);
   const canvasHeight = Math.max(
     520,
-    Math.max(0, ...layout.items.map((item) => item.y + item.h)) * ROW_HEIGHT + 80,
+    Math.max(guide ? guide.y + guide.h : 0, ...layout.items.map((item) => item.y + item.h)) * ROW_HEIGHT + 80,
   );
 
   const dropPosition = (event: React.DragEvent<HTMLDivElement>, { w, h }: StudioItemSource) => {

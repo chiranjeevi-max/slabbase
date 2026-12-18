@@ -44,7 +44,8 @@ export function useFocusTrap(
     const rememberField = () => {
       lastField?.removeAttribute("data-sheet-focus");
       const field = document.activeElement;
-      lastField = field instanceof HTMLElement && field.matches(".select, .field-input") && node.contains(field)
+      lastField = field instanceof HTMLElement && node.contains(field)
+        && field.matches('.select, .field-input, input[type="checkbox"]:focus-visible')
         ? field : null;
       lastField?.setAttribute("data-sheet-focus", "");
     };

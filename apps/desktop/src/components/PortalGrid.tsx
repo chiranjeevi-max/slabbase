@@ -3,7 +3,7 @@ import type { Column, Cursor, Record as SlabRecord, Value } from "../bindings";
 import { DENSITY_ROW_HEIGHT } from "../appearance";
 import { api, frameRecords, isCancelledError } from "../api";
 import { useStore } from "../store";
-import { columnTypeGlyph, isComputedColumn, isNumericColumn } from "../types";
+import { columnTypeGlyph, isComputedColumn, isNumericColumn, isNumericValue, portalColumns } from "../types";
 import { confirmDestructive } from "../native";
 import { fallbackValue } from "./DraftFields";
 import { FieldInput } from "./FieldInput";
@@ -28,16 +28,20 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
   const density = useStore((state) => state.appearance.density);
   const rowHeight = DENSITY_ROW_HEIGHT[density];
 
-  const visible: Column[] =
-    !child
-      ? []
-      : columns.length > 0
-        ? columns
-            .map((name) => child.columns.find((column) => column.name === name))
-            .filter((column): column is Column => column !== undefined)
-        : child.columns.filter((column) => !isComputedColumn(column));
+  const visible = portalColumns(child, columns);
 
   if (!relation || !child) return null;
+
+  // Computed types have no declared result type. Sample the rendered rows
+  // using the same value predicate as FieldInput.
+  const headerClass = (column: Column) => {
+    if (!isComputedColumn(column)) return isNumericColumn(column) ? "numeric" : "";
+    for (let i = start; i < end; i++) {
+      const value = rows[i]?.values[column.name];
+      if (value != null && value !== "Null") return isNumericValue(value) ? "computed numeric" : "computed";
+    }
+    return "computed";
+  };
 
   const update = async (rowId: number, column: Column, value: Value) => {
     const record = await useStore
@@ -100,7 +104,7 @@ export function PortalGrid({ relationName, columns, parentId }: PortalGridProps)
           data-testid="portal-grid-head"
         >
           {visible.map((column) => (
-            <span key={column.name} className={isComputedColumn(column) ? "computed numeric" : isNumericColumn(column) ? "numeric" : ""}>
+            <span key={column.name} className={headerClass(column)}>
               <span className="type-glyph">{columnTypeGlyph(column.ty)}</span>
               <span className="portal-column-name">{column.name}</span>
             </span>

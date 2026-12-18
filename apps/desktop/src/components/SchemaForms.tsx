@@ -312,6 +312,7 @@ export function CreateRelationForm({
       <p className="form-note">
         A relation adds a real SQLite foreign key on the child column. The column must
         already exist and hold integers.
+        {parentTable && parentTable === childTable && " Choose different parent and child tables."}
       </p>
       <label className="field-label">
         Name
@@ -388,7 +389,7 @@ export function CreateRelationForm({
       </label>
       <SchemaFormFooter
         onCancel={() => setOpen(false)}
-        disabled={busy || !childColumn}
+        disabled={busy || !childColumn || parentTable === childTable}
         label={busy ? "Creating…" : "Create relation"}
       />
     </form>

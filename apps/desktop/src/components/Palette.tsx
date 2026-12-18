@@ -348,7 +348,7 @@ function paletteCommands(
       hint: "",
       run: () => state.openSchema("table"),
     },
-    ...(hasTables
+    ...((schema?.tables.length ?? 0) >= 2
       ? [
           {
             id: "new-relation",

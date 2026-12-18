@@ -357,8 +357,10 @@ function GridViewport({
       if (cell) {
         const bounds = grid.getBoundingClientRect();
         const target = cell.getBoundingClientRect();
-        if (target.right > bounds.right) grid.scrollLeft += target.right - bounds.right;
-        else if (target.left < bounds.left) grid.scrollLeft += target.left - bounds.left;
+        const left = grid.querySelector(".id-header")?.getBoundingClientRect().right ?? bounds.left;
+        const zoom = bounds.width / grid.offsetWidth;
+        if (target.left < left) grid.scrollLeft -= Math.ceil((left - target.left) / zoom);
+        else if (target.right > bounds.right) grid.scrollLeft += Math.ceil((target.right - bounds.right) / zoom);
       }
     } else if (event.key === "Enter") {
       const record = rows.find((candidate) => candidate.id === active.id);
@@ -694,11 +696,12 @@ function GridHeader({
             data-type={column.ty.kind}
             onClick={() => void setSort(column.name)}
             onKeyDown={(event) => {
-              if (!event.altKey || !["ArrowLeft", "ArrowRight", "0"].includes(event.key)) return;
+              const reset = event.code === "Digit0" || event.code === "Numpad0" || event.key === "0";
+              if (!event.altKey || (!reset && !["ArrowLeft", "ArrowRight"].includes(event.key))) return;
               event.preventDefault();
               event.stopPropagation();
               const delta = event.key === "ArrowRight" ? 16 : -16;
-              resize(column.id, event.key === "0" ? 0 : Math.max(88, Math.min(960, event.currentTarget.offsetWidth + delta)));
+              resize(column.id, reset ? 0 : Math.max(88, Math.min(960, event.currentTarget.offsetWidth + delta)));
             }}
             title={`Sort by ${column.name} · ${kindLabel(column)}`}
           >

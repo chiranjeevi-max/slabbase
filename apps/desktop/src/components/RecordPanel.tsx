@@ -413,7 +413,7 @@ function DraftRecord({
 }) {
   const draft = useStore((state) => state.recordDrafts[table.id]);
   const relations = useStore((state) => state.schema?.relations);
-  const lastFocus = useRef(draft?.focus);
+  const saving = Boolean(draft?.saving);
   const defaults = useRef(new Map<string, Value>());
   const values: Record<string, Value> = {};
   for (const column of table.columns) {
@@ -427,6 +427,7 @@ function DraftRecord({
   const change = (column: Column, value?: Value, invalidText?: string | null) => {
     useStore.setState((state) => {
       const previous = state.recordDrafts[table.id];
+      if (previous?.saving) return state;
       const invalid = { ...previous?.invalid };
       if (invalidText != null) invalid[column.id] = invalidText;
       else delete invalid[column.id];
@@ -442,13 +443,13 @@ function DraftRecord({
     if (closing) return;
     const opener = document.activeElement;
     const fields = panel.current?.querySelectorAll<HTMLElement>(".draft-field input, .draft-field select, .draft-field textarea");
-    const field = Array.from(fields ?? []).find((el) => el.closest<HTMLElement>(".draft-field")?.dataset.field === lastFocus.current);
+    const lastFocus = useStore.getState().recordDrafts[table.id]?.focus;
+    const field = Array.from(fields ?? []).find((el) => el.closest<HTMLElement>(".draft-field")?.dataset.field === lastFocus);
     (field ?? fields?.[0])?.focus();
     return () => {
       if (opener instanceof HTMLElement && document.activeElement === document.body) opener.focus();
     };
-  }, [closing]);
-  const [saving, setSaving] = useState(false);
+  }, [closing, table.id, panel]);
   const [saveFailed, setSaveFailed] = useState(false);
   const panelStyle = { "--inspector-w": `${width}px` } as CSSProperties;
   const columns = table.columns.filter((column) => !isComputedColumn(column));
@@ -463,10 +464,8 @@ function DraftRecord({
   );
 
   const save = async () => {
-    setSaving(true);
     setSaveFailed(false);
     const ok = await useStore.getState().insertRecord(values);
-    setSaving(false);
     if (!ok) setSaveFailed(true);
   };
 

@@ -23,7 +23,7 @@ function defaultOptions(): ImportOptionsDto {
 export function ImportDialog() {
   const open = useStore((state) => state.importOpen);
   const schema = useStore((state) => state.schema);
-  const activeTable = useStore((state) => state.activeTable);
+  const workspace = useStore((state) => state.workspaceGeneration);
   const setOpen = useStore((state) => state.setImportOpen);
   const notify = useStore((state) => state.notify);
   const refreshAfterImport = useStore((state) => state.refreshAfterImport);
@@ -45,8 +45,9 @@ export function ImportDialog() {
     setPreview(null);
     setValidation(null);
     setBusy(false);
+    const { activeTable, schema } = useStore.getState();
     setTarget(activeTable ?? schema?.tables[0]?.name ?? "");
-  }, [open, activeTable, schema]);
+  }, [open, workspace]);
 
   const modalRef = useRef<HTMLDivElement>(null);
   const presence = usePresence(open, modalRef);
@@ -121,24 +122,29 @@ export function ImportDialog() {
 
   const runImport = async () => {
     if (!path || !target || !canImport(validation)) return;
-    const { workspaceGeneration } = useStore.getState();
     const token = ++request.current;
     setBusy(true);
+    let outcome: string;
     try {
       const summary = await api.applyImport(path, format, target, mapping, options);
-      if (workspaceGeneration !== useStore.getState().workspaceGeneration) return;
-      notify(
-        "success",
-        `Imported ${summary.inserted} row${summary.inserted === 1 ? "" : "s"}${
-          summary.skipped ? `, skipped ${summary.skipped}` : ""
-        }`,
-      );
-      if (token === request.current) setOpen(false);
+      outcome = `Imported ${summary.inserted} row${summary.inserted === 1 ? "" : "s"}${
+        summary.skipped ? `, skipped ${summary.skipped}` : ""
+      }`;
+    } catch (error) {
+      if (workspace === useStore.getState().workspaceGeneration) notify("error", errorText(error));
+      if (token === request.current) setBusy(false);
+      return;
+    }
+
+    if (workspace !== useStore.getState().workspaceGeneration) return;
+    if (token === request.current) setOpen(false);
+    notify("success", outcome);
+    try {
       await refreshAfterImport();
     } catch (error) {
-      if (token === request.current) notify("error", errorText(error));
-    } finally {
-      if (token === request.current) setBusy(false);
+      if (workspace === useStore.getState().workspaceGeneration) {
+        notify("error", `${outcome}. Couldn’t refresh workspace details. ${errorText(error)}`);
+      }
     }
   };
 

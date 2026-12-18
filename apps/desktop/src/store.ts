@@ -117,17 +117,17 @@ export const useStore = create<AppStore>((set, get) => {
 
     selectTable: async (table) => {
       const state = get();
+      const target = state.schema?.tables.find((item) => item.name === table);
+      const resume = target && state.recordDrafts[target.id];
       if (state.activeTable === table) {
-        // Choosing the open table from Form or Schema view still means "show
-        // its records"; keep the grid state and only switch the view.
-        if (state.view !== "table") get().setView("table");
+        if (resume && state.selectedId === null) get().beginCreate();
+        else if (state.view !== "table") get().setView("table");
         return;
       }
       get().closeRecord();
       set({ activeLayoutId: layoutFor(state.schema, table)?.id ?? null, view: "table" });
       const loading = rows.changeQuery({ activeTable: table });
-      const target = state.schema?.tables.find((item) => item.name === table);
-      if (target && state.recordDrafts[target.id]) get().beginCreate();
+      if (resume) get().beginCreate();
       await loading;
     },
 

@@ -167,9 +167,45 @@ declare global {
   }
 }
 
+async function mockImport(page: Page) {
+  await page.evaluate(async () => {
+    const { api } = await import("/src/api.ts");
+    Reflect.set(window, "__TAURI_INTERNALS__", { invoke: async () => "clients.csv" });
+    api.previewImport = async () => ({
+      columns: [{ name: "Name", ty: "text", nullable: false, samples: ["Sample"] }],
+      format: "csv", rowsScanned: 1, inferenceLimited: false, inferenceRows: 1,
+      issues: [], sample: [{ rowNumber: 1, values: ["Sample"] }],
+    });
+    api.validateImport = async () => ({ validRows: 1, rows: 1, issues: [] });
+    // IPC returns a fresh object even when the schema hasn't changed.
+    const readSchema = api.getSchema;
+    api.getSchema = async () => structuredClone(await readSchema());
+    api.applyImport = async () => ({ inserted: 1, skipped: 0, issues: [] });
+  });
+}
+
+async function validatedImport(page: Page) {
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: "Choose file" }).click();
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByRole("button", { name: "Validate rows" }).click();
+  const apply = page.getByRole("button", { name: "Import into Clients" });
+  await expect(apply).toBeEnabled();
+  return apply;
+}
+
+async function mockPdfExport(page: Page) {
+  await page.evaluate(async () => {
+    const { api } = await import("/src/api.ts");
+    Reflect.set(window, "__TAURI_INTERNALS__", { invoke: async () => "clients.pdf" });
+    api.exportTablePdf = async () => ({ truncated: true, rows: 25_000, pages: 800 });
+  });
+}
+
 async function pauseFixtureCall(
   page: Page,
-  method: "saveLayout" | "getSchema" | "readRecord" | "auditEntries" | "updateRow" | "pageRows" | "renderFormHtml" | "previewImport",
+  method: "saveLayout" | "getSchema" | "readRecord" | "auditEntries" | "updateRow" | "pageRows" | "renderFormHtml" | "previewImport"
+    | "insertRow" | "undoState" | "workspaceInfo" | "integrityCheck" | "exportTablePdf" | "applyImport" | "search",
   failureCode?: string,
 ) {
   await page.evaluate(async ({ path, method, failureCode }) => {
@@ -4524,8 +4560,12 @@ test.describe("workspace refinements", () => {
     const q = page.getByLabel("Search records and commands");
     await q.fill("Northlight");
     await expect(page.getByRole("option", { name: /Northlight Studio/ })).toBeVisible();
+    const pending = await pauseFixtureCall(page, "search");
     await q.fill("Hiraya");
+    await pending.started();
     await q.press("Enter");
+    await expect(q).toBeFocused();
+    await pending.release();
     await expect(page.getByRole("option", { name: /Hiraya Ceramics/ })).toBeVisible();
     await q.fill("Projects");
     await expect(page.getByRole("option", { name: /Go to Projects/ })).toBeVisible();
@@ -4690,22 +4730,8 @@ test.describe("verification and recovery", () => {
   });
 
   test("CSV changes after validation require another preview", async ({ page }) => {
-    await page.evaluate(async () => {
-      const { api } = await import("/src/api.ts");
-      Reflect.set(window, "__TAURI_INTERNALS__", { invoke: async () => "clients.csv" });
-      api.previewImport = async () => ({
-        columns: [{ name: "Name", ty: "text", nullable: false, samples: ["Sample"] }],
-        format: "csv", rowsScanned: 1, inferenceLimited: false, inferenceRows: 1,
-        issues: [], sample: [{ rowNumber: 1, values: ["Sample"] }],
-      });
-      api.validateImport = async () => ({ validRows: 1, rows: 1, issues: [] });
-    });
-    await page.getByRole("button", { name: "Import", exact: true }).click();
-    await page.getByRole("button", { name: "Choose file" }).click();
-    await page.getByRole("button", { name: "Preview" }).click();
-    await page.getByRole("button", { name: "Validate rows" }).click();
-    const apply = page.getByRole("button", { name: "Import into Clients" });
-    await expect(apply).toBeEnabled();
+    await mockImport(page);
+    const apply = await validatedImport(page);
     await page.getByLabel("Delimiter").fill("|");
     await expect(apply).toHaveCount(0);
     await page.getByRole("button", { name: "Preview" }).click();
@@ -4982,5 +5008,399 @@ test.describe("motion and polish", () => {
     expect(await item.evaluate(el => el.offsetWidth)).toBe(width);
     await page.keyboard.press("Meta+z");
     await expect.poll(() => item.evaluate(el => el.offsetWidth)).toBe(initial);
+  });
+});
+
+test.describe("record and form continuity", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "run once at laptop size");
+    await boot(page);
+  });
+
+  const draft = async (page: Page) => {
+    await page.getByRole("button", { name: "+ New Record" }).click();
+    await page.getByTestId("inspector").getByLabel("Name", { exact: true }).first().fill("Draft Studio");
+    return page.getByRole("button", { name: "Create Record" });
+  };
+
+  test("a pending insert stays locked across table switches", async ({ page }) => {
+    const create = await draft(page);
+    const write = await pauseFixtureCall(page, "insertRow");
+    await create.click();
+    await write.started();
+    await selectTable(page, "Invoices");
+    await selectTable(page, "Clients");
+    await expect(page.getByTestId("inspector").getByLabel("Name", { exact: true }).first()).toBeDisabled();
+    await write.release();
+    await expect(page.getByTestId("grid-row")).toHaveCount(4);
+    await expect(create).toHaveCount(0);
+  });
+
+  for (const method of ["workspaceInfo", "undoState"] as const) {
+    test(`committed insert survives a failed ${method} refresh`, async ({ page }) => {
+      const create = await draft(page);
+      const read = await pauseFixtureCall(page, method, "SLAB_E_IO");
+      await create.click();
+      await read.started();
+      await read.release();
+      await expect(page.getByTestId("toast")).toContainText(/created.*refresh/i);
+      await expect(page.getByTestId("grid-row")).toHaveCount(4);
+      await expect(page.getByTestId("inspector").getByRole("heading", { name: "Draft Studio" })).toBeVisible();
+      await expect(create).toHaveCount(0);
+    });
+  }
+
+  test("reselecting a table resumes its hidden draft", async ({ page }) => {
+    await draft(page);
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      useStore.getState().closeRecord();
+    });
+    await selectTable(page, "Clients");
+    await expect(page.getByTestId("inspector").getByLabel("Name", { exact: true }).first()).toHaveValue("Draft Studio");
+  });
+
+  test("rapid draft reopening restores the most recently edited field", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await draft(page);
+    const email = page.getByTestId("inspector").getByLabel("Email", { exact: true }).first();
+    await email.fill("draft@example.test");
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      useStore.getState().setInspectorOpen(false);
+      await new Promise(requestAnimationFrame);
+      useStore.getState().setInspectorOpen(true);
+    });
+    await expect(email).toBeFocused();
+  });
+
+  test("undo compares the draft against the latest saved layout", async ({ page }) => {
+    await page.getByRole("tab", { name: "Form" }).click();
+    const field = page.locator(".studio-item").nth(1);
+    await field.click();
+    await field.press("ArrowRight");
+    const dirty = page.locator(".studio-dirty");
+    await expect(dirty).toBeVisible();
+    const reload = (renamed: boolean) => page.evaluate(async renamed => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = structuredClone(useStore.getState().schema!);
+      const saved = schema.layouts.find(item => item.table === "Clients")!;
+      saved.updated_at++;
+      saved.items = saved.items.map(({ kind, ...rect }) => ({ ...rect, kind }));
+      if (renamed) saved.name = "Renamed";
+      useStore.setState({ schema });
+    }, renamed);
+    await reload(false);
+    await page.keyboard.press("Meta+z");
+    await expect(dirty).toHaveCount(0);
+    await reload(true);
+    await expect(dirty).toBeVisible();
+  });
+
+  test("preview follows workspace undo", async ({ page }) => {
+    const cell = page.locator('.grid-cell[data-column="Name"]').first();
+    await cell.dblclick();
+    await cell.locator("input").fill("Studio West");
+    await page.keyboard.press("Enter");
+    await expect(cell).toHaveText("Studio West");
+    await cell.click();
+    await expect(page.getByTestId("inspector")).toBeVisible();
+    await page.getByRole("tab", { name: "Form" }).click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.locator(".preview-title")).toContainText("Studio West");
+    await page.keyboard.press("Meta+z");
+    await expect(page.locator(".preview-title")).toContainText("Northlight Studio");
+  });
+
+  test("Tab commits an exact link even before lookup finishes", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    await page.locator('.grid-cell[data-column="Number"]').first().click();
+    const client = page.getByRole("combobox", { name: "Client", exact: true });
+    await expect(client).toHaveValue(/Northlight/);
+    const read = await pauseFixtureCall(page, "readRecord");
+    await client.fill("#2");
+    await read.started();
+    await client.press("Tab");
+    await read.release();
+    await expect(client).toHaveValue(/Hiraya/);
+    await expect(page.locator('.grid-cell[data-column="Client"]').first()).toHaveText("2");
+    await client.fill("#3");
+    await client.press("Tab");
+    await expect(client).toHaveValue(/Fieldnote/);
+  });
+
+  test("retrying the same empty relation search clears the previous failure", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    await page.locator('.grid-cell[data-column="Number"]').first().click();
+    const client = page.getByRole("combobox", { name: "Client", exact: true });
+    await expect(client).toHaveValue(/Northlight/);
+    await client.fill("missing-company");
+    const read = await pauseFixtureCall(page, "pageRows", "SLAB_E_IO");
+    await read.started();
+    await read.release();
+    await expect(page.getByText(/Couldn’t load records/)).toBeVisible();
+    await client.press("Tab");
+    await client.focus();
+    await expect(page.getByText(/No matching records/)).toBeVisible();
+  });
+});
+
+test.describe("workbench geometry and focus", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "run once at laptop size");
+    await boot(page);
+  });
+
+  test("graph drag follows the pointer, Fit includes distant nodes", async ({ page }) => {
+    await page.getByRole("tab", { name: "Schema" }).click();
+    const node = page.locator(".schema-node").nth(1);
+    const box = (await node.boundingBox())!;
+    await page.mouse.move(box.x + 20, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 100, box.y + 20, { steps: 5 });
+    expect.soft((await node.boundingBox())!.x - box.x).toBeCloseTo(80, 0);
+    await expect.soft(node).toHaveCSS("cursor", "grabbing");
+    await page.mouse.up();
+    await expect(node).toHaveCSS("cursor", "grab");
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const id = useStore.getState().schema!.tables[1].id;
+      useStore.setState({ graphPositions: { [id]: { x: 4000, y: 32 } } });
+    });
+    await page.getByRole("button", { name: "Fit graph" }).click();
+    expect(await page.locator(".schema-map-wrap").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  });
+
+  test("keyboard and pointer highlights survive each other", async ({ page }) => {
+    await page.getByRole("tab", { name: "Schema" }).click();
+    const node = page.locator(".schema-node").first();
+    const row = page.locator(".manage-relation-row").first();
+    for (const [target, focus] of [[node, node], [row, row.locator("button").first()]]) {
+      await focus.focus();
+      await target.hover();
+      await page.mouse.move(1, 1);
+      await expect(target).toHaveClass(/linked/);
+      await target.hover();
+      await focus.blur();
+      await expect(target).toHaveClass(/linked/);
+      await page.mouse.move(1, 1);
+      await expect(target).not.toHaveClass(/linked/);
+    }
+  });
+
+  test("one table cannot define a relation", async ({ page }) => {
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = useStore.getState().schema!;
+      useStore.setState({ schema: { ...schema, tables: schema.tables.slice(0, 1), relations: [] } });
+    });
+    await page.getByRole("tab", { name: "Schema" }).click();
+    await expect.soft(page.getByRole("button", { name: "Add Relation" })).toBeDisabled();
+    await page.getByRole("button", { name: "+ Table", exact: true }).click();
+    const relation = page.getByRole("tab", { name: "New Relation" });
+    await expect(relation).toBeDisabled();
+    await expect(relation).toHaveAttribute("title", /two tables/i);
+  });
+
+  test("Option and the physical zero key reset column width", async ({ page }) => {
+    const header = page.locator('.grid-head-cell[data-column="Name"]');
+    const width = await header.evaluate(el => el.offsetWidth);
+    await header.press("Alt+ArrowRight");
+    expect(await header.evaluate(el => el.offsetWidth)).toBe(width + 16);
+    await header.dispatchEvent("keydown", { key: "º", code: "Digit0", altKey: true });
+    expect(await header.evaluate(el => el.offsetWidth)).toBe(width);
+  });
+
+  for (const zoom of [1, 2]) {
+    test(`arrows clear the sticky ID at zoom ${zoom}`, async ({ page }) => {
+      if (zoom !== 1) {
+        await page.evaluate(value => localStorage.setItem("slabbase.zoom.v1", String(value)), zoom);
+        await page.reload();
+      }
+      await selectTable(page, "Invoices");
+      const grid = page.getByTestId("grid-scroll");
+      await grid.focus();
+      const offsets: number[] = [];
+      for (const direction of ["ArrowRight", "ArrowLeft"]) {
+        for (let i = 0; i < 9; i++) {
+          await page.keyboard.press(direction);
+          offsets.push(await grid.evaluate(el => {
+            const cell = el.querySelector(".grid-cell.focused")!.getBoundingClientRect();
+            const id = el.querySelector(".id-header")!.getBoundingClientRect();
+            const bounds = el.getBoundingClientRect();
+            return Math.max(Math.abs(id.left - bounds.left), id.right - cell.left, cell.right - bounds.right);
+          }));
+        }
+      }
+      expect(Math.max(...offsets)).toBeLessThanOrEqual(1);
+    });
+  }
+
+  test("integrity rerun returns focus and Escape closes appearance first", async ({ page }) => {
+    const button = page.locator(".integrity-button");
+    await button.click();
+    const details = page.locator(".integrity-popover");
+    await expect(details).toBeVisible();
+    await page.getByTestId("appearance-button").press("Enter");
+    await expect(page.getByTestId("appearance-popover")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("appearance-popover")).toHaveCount(0);
+    await expect(details).toBeVisible();
+    const call = await pauseFixtureCall(page, "integrityCheck");
+    await details.getByText("Run Again").click();
+    await call.started();
+    await page.keyboard.press("Escape");
+    await expect(button).toBeFocused();
+    await call.release();
+    await expect(button).toContainText("Integrity OK");
+  });
+
+  test("pending resize extends the canvas through the dimension guide", async ({ page }) => {
+    await page.getByRole("tab", { name: "Form" }).click();
+    const item = page.locator(".studio-item").last();
+    await item.click();
+    const box = (await item.locator(".resize-handle.s").boundingBox())!;
+    await page.mouse.move(box.x + 3, box.y + 3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 3, box.y + 220, { steps: 5 });
+    const bottom = await page.locator(".resize-guide-box span").evaluate(el =>
+      el.getBoundingClientRect().bottom - el.closest(".canvas")!.getBoundingClientRect().bottom);
+    await page.mouse.up();
+    expect(bottom).toBeLessThanOrEqual(0);
+  });
+
+  test("preview respects a shorter portal and shows all stored columns", async ({ page }) => {
+    const expected = await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = structuredClone(useStore.getState().schema!);
+      const portal = schema.layouts[0].items.find(i => i.kind.kind === "portal")!;
+      Object.assign(portal.kind, { rows: 1, columns: [] });
+      const relation = schema.relations.find(r => r.name === portal.kind.relation)!;
+      const child = schema.tables.find(t => t.name === relation.child_table)!;
+      const columns = child.columns.filter(c => !["lookup", "formula"].includes(c.ty.kind));
+      child.columns.push(
+        { ...columns[0], id: "extra", name: "Reference", ty: { kind: "text" } },
+        { ...columns[0], id: "calc", name: "Computed", ty: { kind: "formula", expression: "1" } },
+      );
+      useStore.setState({ schema });
+      return [...columns.map(c => c.name), "Reference"];
+    });
+    await page.getByRole("tab", { name: "Form" }).click();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.locator(".preview-item tbody tr")).toHaveCount(1);
+    await expect(page.locator(".preview-item th")).toHaveText(expected);
+  });
+
+  test("computed portal headers align with their displayed values", async ({ page }) => {
+    await selectTable(page, "Invoices");
+    await page.locator('.grid-cell[data-column="Number"]').first().click();
+    const computed = page.locator(".portal-grid-head .computed").last();
+    await expect(computed).toHaveClass(/numeric/);
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts");
+      const schema = structuredClone(useStore.getState().schema!);
+      const line = schema.tables.find(t => t.name === "Line Items")!;
+      line.columns.find(c => c.name === "Description")!.ty = { kind: "formula", expression: '"Text"' };
+      useStore.setState({ schema });
+    });
+    const title = page.locator(".portal-grid-head .computed").filter({ hasText: "Description" });
+    await expect(title).toBeVisible();
+    await expect(title).not.toHaveClass(/numeric/);
+  });
+});
+
+test.describe("dialog lifetime", () => {
+  test.beforeEach(async ({ page }) => {
+    test.skip(page.viewportSize()?.width !== 1440, "run once at laptop size");
+    await boot(page);
+  });
+
+  test("late import completion leaves a reopened import intact", async ({ page }) => {
+    await mockImport(page);
+    const apply = await validatedImport(page);
+    const write = await pauseFixtureCall(page, "applyImport");
+    await apply.click();
+    await write.started();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("import-dialog").waitFor({ state: "detached" });
+    const next = await validatedImport(page);
+    await write.release();
+    await expect(page.getByTestId("toast")).toContainText("Imported 1 row");
+    await settle(page);
+    await expect(next).toBeEnabled();
+  });
+
+  test("refresh failure after import reports that the write committed", async ({ page }) => {
+    await mockImport(page);
+    const apply = await validatedImport(page);
+    const read = await pauseFixtureCall(page, "getSchema", "SLAB_E_IO");
+    await apply.click();
+    await read.started();
+    await expect(page.getByTestId("import-dialog")).toHaveCount(0);
+    await read.release();
+    await expect(page.getByTestId("toast")).toContainText(/imported.*refresh/i);
+  });
+
+  test("an old PDF cannot put a warning on a different report", async ({ page }) => {
+    await mockPdfExport(page);
+    await page.getByRole("button", { name: "Print or Export PDF" }).click();
+    const write = await pauseFixtureCall(page, "exportTablePdf");
+    await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+    await write.started();
+    await page.getByLabel("Title", { exact: true }).fill("New report");
+    await expect(page.getByRole("button", { name: "Exporting…" })).toBeDisabled();
+    await write.release();
+    await expect(page.getByRole("button", { name: "Export PDF", exact: true })).toBeEnabled();
+    await expect(page.getByText(/PDF stopped/)).toHaveCount(0);
+    await expect(page.getByText(/PDF written/)).toHaveCount(0);
+  });
+
+  test("closing print cannot hide a failed PDF write", async ({ page }) => {
+    await mockPdfExport(page);
+    await page.getByRole("button", { name: "Print or Export PDF" }).click();
+    const write = await pauseFixtureCall(page, "exportTablePdf", "SLAB_E_IO");
+    await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+    await write.started();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("print-dialog")).toHaveCount(0);
+    await write.release();
+    await expect(page.getByTestId("toast")).toContainText("SLAB_E_IO");
+  });
+
+  test("a checkbox keeps its keyboard focus ring through dismissal", async ({ page, browserName }) => {
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    const sheet = page.getByTestId("import-dialog");
+    const box = sheet.getByRole("checkbox").first();
+    await sheet.locator("select").first().focus();
+    await page.keyboard.press(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
+    await expect(box).toBeFocused();
+    const rings = await box.evaluate(async el => {
+      const before = getComputedStyle(el).outlineWidth;
+      const panel = el.closest('[role="dialog"]')!;
+      const closing = new Promise<void>(resolve => {
+        const observer = new MutationObserver(() => {
+          if (!panel.classList.contains("is-closing")) return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(panel, { attributes: true });
+      });
+      panel.querySelector<HTMLButtonElement>(".modal-header button")!.click();
+      await closing;
+      return [before, getComputedStyle(el).outlineWidth];
+    });
+    expect(rings).toEqual(["2px", "2px"]);
+  });
+
+  test("linked labels prefer stored number columns over incidental text", async ({ page }) => {
+    const title = await page.evaluate(async () => {
+      const { titleColumn } = await import("/src/types.ts");
+      const { useStore } = await import("/src/store.ts");
+      const table = structuredClone(useStore.getState().schema!.tables[0]);
+      table.columns[0].name = "Memo";
+      Object.assign(table.columns[1], { name: "Number", ty: { kind: "integer" } });
+      return titleColumn(table)?.name;
+    });
+    expect(title).toBe("Number");
   });
 });

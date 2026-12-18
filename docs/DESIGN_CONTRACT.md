@@ -50,8 +50,8 @@ Toolbar geometry:
 ### Keyboard focus
 
 - Pointer focus does not draw a ring: `:focus:not(:focus-visible) { outline: none; }`.
-- Keyboard focus draws a crisp 2px accent ring on `:focus-visible`.
-- Active grid and portal cells use a 1.5px inset accent border and do not shift layout.
+- Keyboard focus draws a crisp 2px accent ring on `:focus-visible`. A focused checkbox keeps its ring through the sheet’s exit.
+- Active grid and portal cells use a 1.5px inset accent border and do not shift layout. At every app zoom, arrow navigation keeps the active cell clear of the sticky ID column.
 - Modals, sheets, the audit drawer, and `⌘K` trap Tab. Dismissal restores focus to the element that opened the surface.
 - The sidebar drawer's header close button returns focus to the toolbar toggle.
 - In Form Studio the palette supports Tab to focus and Enter or Space to add an item. Palette items also support drag and drop.
@@ -116,8 +116,8 @@ Toolbar geometry:
 ### Schema management
 
 - The active table name is a 15px semibold title that is borderless at rest and shows a control border on hover/focus. Select the active table from the relation graph; the schema manager uses the active table name as its title.
-- Dragging nodes and panning the background are separate gestures. Zoom and Fit change the viewport. Arrange resets the positions. Hover or keyboard focus connects the highlighted relationship rows, nodes and paths.
-- With no table, disable column and relation setup. A relation without an eligible child key offers an integer column. Table and column names require visible text.
+- Dragging a node keeps its grab point under the pointer as the map grows. Drag the background to pan. Fit includes every table, even below 25% scale. Arrange resets the positions. Hover highlights linked rows, nodes and paths. Moving the pointer away restores the keyboard highlight.
+- Adding a column requires one table. A relation requires two distinct tables. A relation without an eligible child key offers an integer column. Table and column names require visible text.
 - One `INDEX` label sits above the checkbox column; each checkbox keeps an `Index <column>` accessible name.
 - Column names are borderless at rest and show a control border on hover/focus. Schema rows are 34px.
 - `Delete Table…` and `Delete relation …` are neutral at rest and danger on hover. The destructive confirmation remains.
@@ -128,10 +128,10 @@ Toolbar geometry:
 - The inspector shows only the record that is currently selected. A read that resolves after a table switch or a newer selection is discarded, and a pending row selection is cancelled by a table switch.
 - Double-clicking another row while the inspector is open loads that row into the inspector.
 - A visible New Record draft owns the inspector. Grid focus, a delayed single click, and double-click editing must leave its values intact. Hiding the inspector allows row selection again. Keep edits in memory by table and column ID across view and table switches. New Record resumes a hidden draft. Focus the first field on creation and the last edited field on resume. Tab stays inside compact draft sheets.
-- Cancel discards the active record draft. Creation clears the submitted draft after storage confirms the write. Closing the workspace clears all drafts and graph positions.
+- Cancel discards the active record draft. A pending draft stays locked across table switches. Storage confirmation clears the submitted draft. If a later refresh fails, identify the created record and report the refresh failure separately. Closing the workspace clears all drafts and graph positions.
 - With an active form draft, toolbar, menu, palette and keyboard Undo and Redo operate on up to 80 local changes. Exhausting this history never undoes data. Focused text keeps native undo. The audit drawer uses workspace history.
-- Form Studio allows the palette to collapse. Arrow keys move the selected item on the layout grid. Resize guides show the pending bounds and release commits a single edit. Read-only Preview uses the selected or first loaded record and up to five rows per portal.
-- Unsaved Form Studio edits survive a schema refresh, including one caused by the user's own save.
+- Form Studio allows the palette to collapse. Arrow keys move the selected item on the layout grid. Resize guides show the pending bounds and release commits a single edit. Read-only Preview follows saves, Undo and Redo for the selected or first loaded record. Each portal shows its configured number of rows up to five. An empty column list includes every stored child column.
+- A schema refresh preserves local edits. The unsaved indicator compares editable content with the latest saved layout. Each edit made during a save remains a separate Undo step.
 - A first save attaches the assigned layout ID to the draft and keeps edits made while the save was pending. Reopening Form before it finishes still shows `Saving…` and prevents a second submission. Selecting another form keeps that form active when an earlier save completes.
 - Returning to a saved layout while its write is in progress still shows `Saving…`, even after starting and discarding a new form. Other forms remain editable and saveable. Workspace Undo and Redo are unavailable until all form writes settle.
 - A failed save leaves the same edits available for discard. A confirmation applies only to the version of the draft shown when the prompt opened, in the same workspace, table, and layout.
@@ -152,8 +152,8 @@ Toolbar geometry:
 
 - A pending record selection identifies the requested row. A later response cannot replace newer input or report that uncommitted typing was saved.
 - Integrity begins at `Check Integrity`, shows progress and allows retry. Only a completed check for the current workspace supplies a result and its timestamp. Audit history buttons include the action when available.
-- Import keeps inference and batch controls under Advanced. CSV options disappear for JSON. A change to source options clears preview and validation. Mapping and target changes invalidate validation. Only a nonempty, fully valid report without issues enables import. A dismissed dialog cannot supply the next preview.
-- Print distinguishes a record ID from a table row count and reflects filtering. A change to scope, layout, options or query invalidates the proof and any pending preview. Table PDF export requires a known count at or below 25,000 rows. Record-only choices appear only for record reports.
+- Import keeps inference and batch controls under Advanced. CSV options disappear for JSON. A change to source options clears preview and validation. Mapping and target changes invalidate validation. Only a nonempty, fully valid report without issues enables import. Reopening starts a new import. An earlier import cannot reset its file or validation. A failed refresh after a committed import reports the number of rows imported.
+- Print distinguishes a record ID from a table row count and reflects filtering. A change to scope, layout, options or query invalidates the proof and any pending preview. Table PDF export requires a known count at or below 25,000 rows. Record-only choices appear only for record reports. Only one PDF write may run at a time. Changing the report clears outdated warnings. Closing the sheet never hides a failed write.
 
 ### Scroll surfaces
 

@@ -54,6 +54,26 @@ describe("form saves", () => {
     useStore.getState().setFormDraft(layout);
   });
 
+  it("rebases each edit made during the first save onto the assigned layout ID", async () => {
+    const { setView, saveLayout, setFormDraft, undo, redo } = useStore.getState();
+    setView("form");
+    const write = deferred<Layout>();
+    vi.mocked(api.saveLayout).mockReturnValueOnce(write.promise);
+    const pending = saveLayout(layout);
+    setFormDraft({ ...layout, name: "First edit" });
+    setFormDraft({ ...layout, name: "Second edit" });
+    write.resolve(saved);
+    await pending;
+    const current = () => activeFormDraft(useStore.getState())?.layout;
+    await undo();
+    expect(current()).toEqual({ ...saved, name: "First edit" });
+    await undo();
+    expect(current()).toEqual(saved);
+    await redo();
+    expect(current()).toEqual({ ...saved, name: "First edit" });
+    expect(api.undo).not.toHaveBeenCalled();
+  });
+
   it.each(["success", "failure"])("blocks a second write until %s after discard", async (outcome) => {
     const { selectLayout, setFormDraft, saveLayout } = useStore.getState();
     selectLayout(saved.id);
@@ -171,17 +191,22 @@ describe("workspace readiness", () => {
     vi.mocked(api.undoState).mockResolvedValue(useStore.getState().undoState);
   });
 
-  it("ignores an integrity result from a closed workspace", async () => {
+  it.each(["success", "failure"])("ignores a late integrity %s from a closed workspace", async (outcome) => {
     const report = deferred<Awaited<ReturnType<typeof api.integrityCheck>>>();
     vi.mocked(api.integrityCheck).mockReturnValueOnce(report.promise);
     useStore.setState({ info });
     const pending = useStore.getState().checkIntegrity();
     expect(useStore.getState().integrity).toBe("checking");
     await useStore.getState().closeWorkspace();
-    report.reject(new Error("Previous workspace closed"));
+    if (outcome === "failure") report.reject(new Error("Previous workspace closed"));
+    else report.resolve({
+      integrity: "ok", foreignKeyViolations: 0, journalMode: "wal", pageCount: 2,
+      auditChain: true, auditEntries: 1, auditTamper: null,
+    });
     await pending;
     expect(useStore.getState().integrity).toBe("unchecked");
     expect(useStore.getState().integrityCheckedAt).toBeNull();
+    expect(useStore.getState().integrityReport).toBeNull();
   });
 
   it.each([

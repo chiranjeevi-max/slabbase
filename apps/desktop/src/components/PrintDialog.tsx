@@ -39,6 +39,7 @@ export function PrintDialog() {
   const [html, setHtml] = useState<string>("");
   const [warning, setWarning] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const layouts = schema?.layouts.filter((layout) => layout.table === activeTable) ?? [];
 
@@ -102,11 +103,11 @@ export function PrintDialog() {
     });
     if (!path || scope !== request.current) return;
     const token = ++request.current;
-    setBusy(true);
+    setExporting(true);
     try {
       if (mode === "record" && selectedId !== null) {
         await api.exportFormPdf(path, activeTable, selectedId, layoutId || null, options);
-        notify("success", "PDF written");
+        if (request.current === token) notify("success", "PDF written");
       } else {
         const result = await api.exportTablePdf(
           path,
@@ -114,6 +115,7 @@ export function PrintDialog() {
           exportQuery(useStore.getState()),
           options,
         );
+        if (request.current !== token) return;
         if (result.truncated) {
           setWarning(
             `PDF stopped at the ${limitLabel}-row safety ceiling after ${result.rows.toLocaleString()} rows across ${result.pages.toLocaleString()} pages. Filter the table to continue.`,
@@ -124,9 +126,10 @@ export function PrintDialog() {
         }
       }
     } catch (error) {
-      if (request.current === token) notify("error", errorText(error));
+      // Closing the preview cannot cancel a write owned by the native shell.
+      notify("error", errorText(error));
     } finally {
-      if (request.current === token) setBusy(false);
+      setExporting(false);
     }
   };
 
@@ -171,6 +174,7 @@ export function PrintDialog() {
             options={options}
             setOptions={setOptions}
             busy={busy}
+            exporting={exporting}
             renderPreview={renderPreview}
             exportPdf={exportPdf}
             selectedId={selectedId}
@@ -192,6 +196,7 @@ function PrintOptions({
   options,
   setOptions,
   busy,
+  exporting,
   renderPreview,
   exportPdf,
   selectedId,
@@ -205,6 +210,7 @@ function PrintOptions({
   options: PrintOptionsDto;
   setOptions: (options: PrintOptionsDto) => void;
   busy: boolean;
+  exporting: boolean;
   renderPreview: () => Promise<void>;
   exportPdf: () => Promise<void>;
   selectedId: number | null;
@@ -308,9 +314,9 @@ function PrintOptions({
           type="button"
           className="button primary"
           onClick={() => void exportPdf()}
-          disabled={busy || tooMany || (mode === "table" && count === null)}
+          disabled={busy || exporting || tooMany || (mode === "table" && count === null)}
         >
-          <Icon name="download" size={14} /> Export PDF
+          <Icon name="download" size={14} /> {exporting ? "Exporting…" : "Export PDF"}
         </button>
       </div>
     </aside>

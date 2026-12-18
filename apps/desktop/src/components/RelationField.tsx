@@ -45,6 +45,9 @@ export function RelationField({
 }: Props) {
   const id = value && typeof value === "object" && "Integer" in value ? value.Integer : null;
   const cancelling = useRef(false);
+  const lookup = useRef<Promise<Row> | null>(null);
+  const pendingCommit = useRef(0);
+  useLayoutEffect(() => () => { pendingCommit.current++; }, [table.name, id]);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -82,6 +85,7 @@ export function RelationField({
   useEffect(() => {
     if (!open) return;
     let active = true;
+    setError("");
     const load = async () => {
       try {
         if (malformed) {
@@ -89,7 +93,8 @@ export function RelationField({
           return;
         }
         if (direct !== null) {
-          const row = await api.readRecord(table.name, direct);
+          lookup.current = api.readRecord(table.name, direct);
+          const row = await lookup.current;
           if (active) setPage({ rows: [row], next: null });
         } else {
           const title = titleColumn(table);
@@ -112,6 +117,7 @@ export function RelationField({
     const timer = window.setTimeout(() => void load(), term ? 120 : 0);
     return () => {
       active = false;
+      lookup.current = null;
       window.clearTimeout(timer);
     };
   }, [open, table, term, direct, cursor, malformed]);
@@ -150,6 +156,7 @@ export function RelationField({
   }, [index]);
 
   const reset = () => {
+    pendingCommit.current++;
     setOpen(false);
     setText(null);
     setPage(null);
@@ -182,8 +189,15 @@ export function RelationField({
       return;
     }
     if (term === "" && !column.required) choose(null);
-    else if (direct && rows[0]?.id === direct) choose(rows[0]);
-    else setInvalid(true);
+    else if (direct !== null && !malformed) {
+      if (rows[0]?.id === direct) return choose(rows[0]);
+      // Tab may land before the debounce or while the exact lookup is running.
+      const attempt = ++pendingCommit.current;
+      void (lookup.current ?? api.readRecord(table.name, direct)).then(
+        (row) => { if (attempt === pendingCommit.current) choose(row); },
+        () => { if (attempt === pendingCommit.current) setInvalid(true); },
+      );
+    } else setInvalid(true);
   };
 
   return (
@@ -204,11 +218,13 @@ export function RelationField({
         placeholder={table.name + " or #ID"}
         value={text ?? display}
         onFocus={(event) => {
+          pendingCommit.current++;
           event.target.select();
           setOpen(true);
         }}
         onClick={() => setOpen(true)}
         onChange={(event) => {
+          pendingCommit.current++;
           const next = event.target.value;
           if (next.trim() !== term || cursor) setPage(null);
           setText(next);
@@ -246,6 +262,7 @@ export function RelationField({
               input.current?.blur();
             else if (text !== null && !term && !column.required) choose(null);
             else if (rows[index]) choose(rows[index]);
+            else if (direct !== null) finish();
           }
         }}
       />

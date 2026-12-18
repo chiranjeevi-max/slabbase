@@ -27,7 +27,7 @@ export function Statusbar() {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       const state = useStore.getState();
-      if (state.paletteOpen || state.schemaOpen || state.importOpen || state.printOpen || state.auditOpen) return;
+      if (state.appearanceOpen || state.paletteOpen || state.schemaOpen || state.importOpen || state.printOpen || state.auditOpen) return;
       event.preventDefault();
       event.stopPropagation();
       setDetailsOpen(false);
@@ -79,6 +79,7 @@ export function Statusbar() {
             aria-expanded={detailsOpen}
             className="integrity-button"
             onClick={() => {
+              if (integrity === "checking") return;
               if (report) setDetailsOpen((open) => !open);
               else
                 void checkIntegrity().then(() => {
@@ -86,7 +87,7 @@ export function Statusbar() {
                 });
             }}
             aria-label={status}
-            disabled={integrity === "checking"}
+            aria-disabled={integrity === "checking"}
             title={checkedAt ? "Last checked " + formatTimestamp(checkedAt) : "Run SQLite integrity check"}
           >
             <span className={`status-dot ${tone}`} />

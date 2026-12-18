@@ -111,7 +111,7 @@ export function SchemaDialog() {
   };
 
   const submitRelation = async () => {
-    if (!parentTable || !childTable || !childColumn) return;
+    if (!parentTable || !childTable || parentTable === childTable || !childColumn) return;
     const draft: RelationDraft = {
       name: relationName.trim() || `${parentTable} ${childTable}`,
       parent_table: parentTable,
@@ -248,8 +248,9 @@ function SchemaDialogHeader({
             role="tab"
             aria-selected={tab === value}
             key={value}
-            disabled={value !== "table" && !count}
-            title={value !== "table" && !count ? "Create a table first" : undefined}
+            disabled={value === "relation" ? count < 2 : value === "column" && !count}
+            title={value === "relation" && count < 2 ? "Relations require two tables"
+              : value === "column" && !count ? "Create a table first" : undefined}
             className={`tab ${tab === value ? "active" : ""}`}
             onClick={() => setTab(value)}
           >

@@ -7,6 +7,7 @@ import {
   inputText,
   isComputedColumn,
   isNumericColumn,
+  isNumericValue,
   parseInput,
   valueText,
 } from "../types";
@@ -58,10 +59,10 @@ export function FieldInput({
   }
 
   if (isComputedColumn(column)) {
-    const numeric = value && typeof value === "object" && ("Integer" in value || "Decimal" in value || "Currency" in value);
+    const numeric = isNumericValue(value);
     const display = compact || numeric ? cellText(value) : valueText(value);
     return (
-      <ComputedValue display={display} numeric={Boolean(numeric)} hint={columnHint(column)} />
+      <ComputedValue display={display} numeric={numeric} hint={columnHint(column)} />
     );
   }
 

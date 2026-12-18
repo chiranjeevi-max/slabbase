@@ -41,10 +41,10 @@ export interface FormDraft {
   layout: Layout;
   past?: Layout[];
   future?: Layout[];
-  clean?: boolean;
 }
 
 export interface RecordDraft {
+  saving?: boolean;
   values: Record<string, Value>;
   invalid: Record<string, string>;
   focus?: string;

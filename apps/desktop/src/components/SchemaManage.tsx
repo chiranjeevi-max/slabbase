@@ -10,11 +10,12 @@ interface SchemaManageProps {
   schema: Schema | null;
   activeTable: string;
   highlight: string[];
-  setHighlight: (ids: string[]) => void;
+  setHovered: (ids: string[]) => void;
+  setFocused: (ids: string[]) => void;
   onTableSelected: (table: string) => void;
 }
 
-export function SchemaManage({ schema, activeTable, onTableSelected, highlight, setHighlight }: SchemaManageProps) {
+export function SchemaManage({ schema, activeTable, onTableSelected, highlight, setHovered, setFocused }: SchemaManageProps) {
   const renameTable = useStore((state) => state.renameTable);
   const renameColumn = useStore((state) => state.renameColumn);
   const dropTable = useStore((state) => state.dropTable);
@@ -170,7 +171,7 @@ export function SchemaManage({ schema, activeTable, onTableSelected, highlight, 
         onToggleIndex={onToggleIndex}
       />
 
-      <ManagedRelations highlight={highlight} setHighlight={setHighlight} relations={schema.relations} busy={busy} onDrop={onDropRelation} />
+      <ManagedRelations highlight={highlight} setHovered={setHovered} setFocused={setFocused} relations={schema.relations} busy={busy} onDrop={onDropRelation} />
     </div>
   );
 }
@@ -261,9 +262,10 @@ function ManagedColumns({
   );
 }
 
-function ManagedRelations({ relations, busy, onDrop, highlight, setHighlight }: {
+function ManagedRelations({ relations, busy, onDrop, highlight, setHovered, setFocused }: {
   highlight: string[];
-  setHighlight: (ids: string[]) => void;
+  setHovered: (ids: string[]) => void;
+  setFocused: (ids: string[]) => void;
   relations: Schema["relations"];
   busy: boolean;
   onDrop: (name: string) => Promise<void>;
@@ -276,8 +278,8 @@ function ManagedRelations({ relations, busy, onDrop, highlight, setHighlight }: 
       {relations.length === 0 && <p className="manage-empty-line">No relations yet</p>}
       {relations.map((relation) => (
         <div className={`manage-relation-row ${highlight.includes(relation.id) ? "linked" : ""}`} key={relation.id}
-          onMouseEnter={() => setHighlight([relation.id])} onMouseLeave={() => setHighlight([])}
-          onFocus={() => setHighlight([relation.id])} onBlur={() => setHighlight([])}>
+          onMouseEnter={() => setHovered([relation.id])} onMouseLeave={() => setHovered([])}
+          onFocus={() => setFocused([relation.id])} onBlur={() => setFocused([])}>
           <span className="relation-path">
             {relation.parent_table}
             <span className="relation-arrow">→</span>

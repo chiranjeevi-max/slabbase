@@ -31,15 +31,17 @@ export function schemaActions({
   | "toggleIndex"
   | "refreshAfterImport"
 > {
-  // Resolves true when the schema forced a Query change, which already
-  // loads its first page.
+  // Skip the caller's page reload if reconciliation already started one
+  // or the workspace changed while the reads were in flight.
   const refreshMeta = async (rename?: { oldName: string; newName: string }) => {
+    const workspace = get().workspaceGeneration;
     const [schema, info, undoState] = await Promise.all([
       api.getSchema(),
       api.workspaceInfo(),
       api.undoState(),
     ]);
     const before = get();
+    if (workspace !== before.workspaceGeneration) return true;
     set({ schema, info: info ?? before.info, undoState });
     // Reconcile applies the new Query before its first await, so the active
     // table below is already the one the schema left us with.
@@ -60,8 +62,9 @@ export function schemaActions({
   };
 
   const refreshWorkspaceData = async () => {
+    const workspace = get().workspaceGeneration;
     if (!(await refreshMeta())) await rows.refresh();
-    await get().refreshBundle();
+    if (workspace === get().workspaceGeneration) await get().refreshBundle();
   };
 
   const applyHistory = async (action: "undo" | "redo") => {
