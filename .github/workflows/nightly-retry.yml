@@ -22,29 +22,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          api="repos/$GITHUB_REPOSITORY/actions"
-          for attempt in 1 2 3 4 5; do
-            until [ "$(gh api "$api/runs/$RUN_ID/attempts/$attempt" --jq .status)" = completed ]; do
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          for try in 1 2 3 4 5; do
+            status=
+            while [ "$status" != completed ]; do
               sleep 60
+              status=$(gh api "$run" --jq .status)
             done
-            conclusion=$(gh api "$api/runs/$RUN_ID/attempts/$attempt" --jq .conclusion)
+            attempt=$(gh api "$run" --jq .run_attempt)
+            conclusion=$(gh api "$run" --jq .conclusion)
             # A job that never got a runner is cancelled with no steps; real failures always have steps.
-            job=$(gh api "$api/runs/$RUN_ID/attempts/$attempt/jobs" \
+            job=$(gh api "$run/attempts/$attempt/jobs" \
               --jq 'first(.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .id)')
             echo "Attempt $attempt: $conclusion, job without a runner: ${job:-none}"
             if [ "$conclusion" != failure ] || [ -z "$job" ]; then
               exit 0
             fi
-            if [ "$attempt" -eq 5 ]; then
+            if [ "$try" -eq 5 ]; then
               break
             fi
             sleep 3600
-            latest=$(gh api "$api/runs/$RUN_ID" --jq .run_attempt)
+            latest=$(gh api "$run" --jq .run_attempt)
             if [ "$latest" -ne "$attempt" ]; then
-              echo "Already re-run by someone else."
-              exit 0
+              echo "Re-run by someone else, checking attempt $latest."
+              continue
             fi
-            gh api --method POST "$api/jobs/$job/rerun"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/jobs/$job/rerun"
           done
-          echo "::error::No runner was assigned after 4 retries."
+          echo "::error::Still no runner after 4 tries."
           exit 1
